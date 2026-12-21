@@ -23,6 +23,11 @@ const ELECTRUM_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often electrs polls bitcoind for new blocks and mempool txs, down
 /// from its default of 10 s, so an incoming tx shows up within a second.
 const ELECTRS_WAIT_SECS: u64 = 1;
+/// The line electrs logs at debug level for `electrs::mempool` at the end
+/// of each mempool sync. Its first one closes the one-off step electrs runs
+/// on its request thread once its index has caught up: it starts the
+/// rocksdb auto compactions, then loads the mempool for the first time.
+const ELECTRS_MEMPOOL_SYNCED: &str = " mempool txs: ";
 /// Starts of a daemon on ports another run took between their pick and
 /// their bind.
 const PORT_ATTEMPTS: usize = 5;
@@ -265,7 +270,10 @@ impl Electrs {
     }
 
     /// Starts electrs on the index in `dir`, built by [`Electrs::index`],
-    /// serving `bitcoind`, and waits until it serves the tip.
+    /// serving `bitcoind`, and waits until it is done with its first mempool
+    /// sync and serves the tip. A request answered before that first sync
+    /// does not mean electrs is ready: the sync runs on the thread that
+    /// handles every request, and holds back the next ones for up to 80 ms.
     pub fn start(dir: &Path, bitcoind: &Bitcoind) -> Result<Self, Error> {
         let log = dir.join("electrs.log");
         retry_port_taken(&log, || {
@@ -275,6 +283,7 @@ impl Electrs {
                 log.clone(),
             )?;
             let mut electrs = Self { daemon, port };
+            electrs.wait_mempool_synced(&log)?;
             electrs.wait_synced(bitcoind)?;
             Ok(electrs)
         })
@@ -282,6 +291,14 @@ impl Electrs {
 
     pub fn addr(&self) -> String {
         format!("127.0.0.1:{}", self.port)
+    }
+
+    fn wait_mempool_synced(&mut self, log: &Path) -> Result<(), Error> {
+        wait::until("electrs to sync its mempool", START_TIMEOUT, || {
+            self.daemon.check_alive()?;
+            let log = fs::read_to_string(log).map_err(Error::io(log))?;
+            Ok(log.contains(ELECTRS_MEMPOOL_SYNCED).then_some(()))
+        })
     }
 
     /// Waits until electrs serves bitcoind's current tip.
@@ -315,7 +332,7 @@ fn electrs_command(dir: &Path, bitcoind: &Bitcoind, port: u16, monitoring_port: 
             "--wait-duration-secs".to_string(),
             ELECTRS_WAIT_SECS.to_string(),
             "--log-filters".to_string(),
-            "INFO".to_string(),
+            "INFO,electrs::mempool=DEBUG".to_string(),
         ]);
     command
 }

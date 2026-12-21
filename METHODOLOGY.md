@@ -667,6 +667,11 @@ orchestrator starts them itself:
 - electrs 0.12 panics when a request arrives before its first index sync, so
   each profile's index is built once with `electrs --sync-once`, and every
   run serves a copy of it.
+- A run starts only once electrs has logged the end of its first mempool
+  sync. Before that, electrs answers one request, then starts its rocksdb
+  compactions and loads the mempool on the thread that serves every request,
+  which held back the handshake of a client connecting in its first 100 ms
+  by 15 to 80 ms.
 - bitcoind runs with `-rest=1 -rpcmaxconnections=256`: electrs opens more
   connections than the default 16.
 - electrs polls bitcoind every second (`--wait-duration-secs 1`, 10 s by
