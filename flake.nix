@@ -22,12 +22,14 @@
       bwkMitm = pkgs: pkgs.callPackage ./nix/bwk-mitm.nix { inherit bwk; };
       workspace = pkgs: pkgs.callPackage ./nix/workspace.nix { };
       benchElectrum = pkgs: pkgs.callPackage ./nix/electrum.nix { };
+      benchBdk = pkgs: pkgs.callPackage ./nix/bdk.nix { };
       bench =
         pkgs:
         pkgs.callPackage ./nix/bench.nix {
           bwk-mitm = bwkMitm pkgs;
           workspace = workspace pkgs;
           bench-electrum = benchElectrum pkgs;
+          bench-bdk = benchBdk pkgs;
           inherit rev;
         };
     in
@@ -36,6 +38,7 @@
         bwk-mitm = bwkMitm pkgs;
         workspace = workspace pkgs;
         bench-electrum = benchElectrum pkgs;
+        bench-bdk = benchBdk pkgs;
         bench = bench pkgs;
         default = bench pkgs;
       });
@@ -65,6 +68,7 @@
           # Runners built by cargo, for `cargo run -p orchestrator`.
           shellHook = ''
             export PATH="$PWD/target/debug:$PATH"
+            export PATH="$PWD/bench-bdk/target/debug:$PATH"
           '';
         };
       });
