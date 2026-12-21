@@ -316,18 +316,20 @@ the committed run, none after the third minute.
 ### bwk
 
 bwk is measured at the head of bwk-bitcoin/bwk PR #190
-(`575938dc62d72096a8ae039b7ad3116ac11e402b`), based on `bfa87e38`; bwk-mitm
+(`990d12c17a909b15c09c8422654ea3c164113853`), based on `bfa87e38`; bwk-mitm
 comes from the same revision.
 
 `bench-bwk` (`bench-bwk/src/main.rs`) opens a `bwk::Account` on the multipath
-descriptor with SQLite persistence, look-ahead 20 (indexes 0 to 20 on each
-keychain, so 42 script hashes on an empty wallet). Done is the first state,
-after the first scan response, with the expected confirmed balance.
+descriptor with SQLite persistence, look-ahead 20: 20 addresses past the last
+used one on each keychain, indexes 0 to 19 on a keychain with none used, so 40
+script hashes on an empty wallet. Done is the first state, after the first scan
+response, with the expected confirmed balance.
 
 - Header scanner off: no header chain, no merkle proof. The scanner fetches the
   header of each reported confirmation height, for the block time.
 - On every start it subscribes every derived script hash, and fetches history
-  and tx bodies only for the ones whose status changed.
+  and tx bodies only for the ones whose status changed. A tx found in several
+  histories is fetched once.
 - Runner elapsed counts from process start, account open included.
 
 ### bwk-headers

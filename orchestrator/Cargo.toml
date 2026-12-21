@@ -11,7 +11,7 @@ path = "src/main.rs"
 [dependencies]
 bip39 = "2.2"
 bitcoin = { version = "0.32", features = ["base64"] }
-bwk-backoff = { git = "https://github.com/ws-plaude/bwk", rev = "575938dc62d72096a8ae039b7ad3116ac11e402b" }
+bwk-backoff = { git = "https://github.com/ws-plaude/bwk", rev = "990d12c17a909b15c09c8422654ea3c164113853" }
 libc = "0.2"
 rand = "0.9"
 rand_chacha = "0.9"
