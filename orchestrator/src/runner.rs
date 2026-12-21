@@ -84,6 +84,13 @@ pub enum AfterSync {
     KeepOpen,
 }
 
+/// A shortcut that makes the client watch fewer addresses than the others in
+/// some scenarios: flagged on its row there, and left out of the standing.
+pub struct Caveat {
+    pub scenarios: &'static [Scenario],
+    pub text: &'static str,
+}
+
 /// A scenario the client cannot run, reported as N/A with its reason.
 pub struct Unsupported {
     pub scenario: Scenario,
@@ -105,8 +112,7 @@ pub struct Runner {
     pub unsupported: &'static [Unsupported],
     /// What sets the client apart in the report, one or two sentences.
     pub note: &'static str,
-    /// Flagged on the client's row of every scenario that reopens a wallet.
-    pub reopen_caveat: Option<&'static str>,
+    pub caveat: Option<Caveat>,
 }
 
 pub const RUNNERS: &[Runner] = &[
@@ -120,7 +126,7 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
         note: "Header scanner off. Subscribes every derived script hash on each start, fetches history and tx bodies only where the status changed, and a block.header per confirmation height for the block time.",
-        reopen_caveat: None,
+        caveat: None,
     },
     Runner {
         name: "bwk-headers",
@@ -132,7 +138,7 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
         note: "bwk with its header scanner: syncs and validates the header chain and checks a merkle proof per confirmed tx, over 3 connections.",
-        reopen_caveat: None,
+        caveat: None,
     },
     // Electrum always syncs and validates the header chain and the merkle
     // proofs, it cannot be turned off.
@@ -145,8 +151,18 @@ pub const RUNNERS: &[Runner] = &[
         keep_open_args: &[],
         setup: None,
         unsupported: &[],
-        note: "Syncs the header chain and checks a merkle proof per tx in both tracks, it cannot be turned off. Pads each write to at least 1024 bytes and pings at random times.",
-        reopen_caveat: None,
+        note: "Syncs the header chain and checks a merkle proof per tx in both tracks, it cannot be turned off. Pads each write to at least 1024 bytes and pings at random times. Takes a shortcut: it extends its gap only past addresses whose txs have 3 or more confirmations, so right after activity it watches fewer than 20 unused addresses.",
+        caveat: Some(Caveat {
+            scenarios: &[
+                Scenario::InitialFunded,
+                Scenario::RestartIdle,
+                Scenario::RestartNewtx,
+                Scenario::RestartGap,
+                Scenario::LiveIncoming,
+                Scenario::LiveIdle,
+            ],
+            text: "shortcut: extends its gap only past addresses with 3+ confirmations, watches fewer than 20 unused right after activity",
+        }),
     },
     Runner {
         name: "bdk",
@@ -160,9 +176,17 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
         note: "Takes a shortcut that misses payments: a reopened wallet only syncs the spks bdk revealed itself, never the gap past them, so a payment past its last handed out address is not seen (restart-gap). Never subscribes: re-requests get_history for every revealed spk each sync, and a merkle proof for its confirmed txs on each start, as the bdk_wallet example keeps no anchor cache across restarts.",
-        reopen_caveat: Some(
-            "shortcut: syncs only the addresses it handed out, misses payments past them, see restart-gap",
-        ),
+        caveat: Some(Caveat {
+            scenarios: &[
+                Scenario::RestartIdle,
+                Scenario::RestartBlocks,
+                Scenario::RestartNewtx,
+                Scenario::RestartGap,
+                Scenario::LiveIncoming,
+                Scenario::LiveIdle,
+            ],
+            text: "shortcut: syncs only the addresses it handed out, misses payments past them, see restart-gap",
+        }),
     },
     Runner {
         name: "gdk",
@@ -174,7 +198,7 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
         note: "SPV off. Subscribes 40 script hashes per keychain on an empty wallet, and opens 3 connections: the wallet, fees at login, one server.ping.",
-        reopen_caveat: None,
+        caveat: None,
     },
     Runner {
         name: "sparrow",
@@ -186,7 +210,7 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
         note: "verifyTransactions off. Account discovery adds get_history on receive 0 to 19 on creation. No sync-done signal: sync ms includes the runner's 2 s quiet window.",
-        reopen_caveat: None,
+        caveat: None,
     },
     Runner {
         name: "bluewallet",
@@ -201,7 +225,7 @@ pub const RUNNERS: &[Runner] = &[
             reason: "no live detection: the app only syncs on launch, pull-to-refresh or its own push notifications",
         }],
         note: "BlueWallet's own classes under Node, not the app. No subscriptions: get_balance and get_history per address on each refresh, and txs under 7 confirmations are fetched again.",
-        reopen_caveat: None,
+        caveat: None,
     },
     Runner {
         name: "nunchuk",
@@ -212,8 +236,11 @@ pub const RUNNERS: &[Runner] = &[
         keep_open_args: &[],
         setup: None,
         unsupported: &[],
-        note: "libnunchuk with nix/nunchuk.patch. No header or proof checks, a block.header per confirmation height for the block time. Batches its requests to electrs.",
-        reopen_caveat: None,
+        note: "libnunchuk with nix/nunchuk.patch. No header or proof checks, a block.header per confirmation height for the block time. Batches its requests to electrs. Takes a shortcut: it does not widen its watch window when a payment lands in it, so past that payment it watches fewer than 20 unused addresses until a rescan.",
+        caveat: Some(Caveat {
+            scenarios: &[Scenario::RestartGap],
+            text: "shortcut: does not extend its window past a payment it sees, watches fewer than 20 unused after it",
+        }),
     },
 ];
 
@@ -246,6 +273,14 @@ impl Runner {
             .iter()
             .find(|r| r.name == name)
             .ok_or_else(|| Error::Args(format!("unknown client: {name}")))
+    }
+
+    /// The client's caveat, if it applies to `scenario`.
+    pub fn caveat_in(&self, scenario: Scenario) -> Option<&'static str> {
+        self.caveat
+            .as_ref()
+            .filter(|c| c.scenarios.contains(&scenario))
+            .map(|c| c.text)
     }
 
     /// Why the client cannot run `scenario`, if it cannot.

@@ -250,9 +250,7 @@ fn totals_row(runner: &Runner, scenario: Scenario, outcome: &Outcome) -> Vec<Str
     if drift {
         notes.push("DRIFT");
     }
-    if scenario.reopens() {
-        notes.extend(runner.reopen_caveat);
-    }
+    notes.extend(runner.caveat_in(scenario));
     row.push(notes.join("; "));
     row
 }
@@ -547,7 +545,12 @@ fn live_idle_row(cell: &CellResults) -> Vec<String> {
         }
         None => row.extend(vec!["-".to_string(); IDLE_HEADERS.len() - 3]),
     }
-    row.push(runner.reopen_caveat.unwrap_or_default().to_string());
+    row.push(
+        runner
+            .caveat_in(Scenario::LiveIdle)
+            .unwrap_or_default()
+            .to_string(),
+    );
     row
 }
 
@@ -677,11 +680,11 @@ fn median(mut values: Vec<u64>) -> Option<u64> {
     values.get(values.len() / 2).copied()
 }
 
-/// Whether `runner` takes part in the comparison of `cell`'s scenario: a
-/// client with a reopen caveat is left out of the scenarios that reopen a
-/// wallet, where its numbers come from syncing less than the others.
+/// Whether `runner` takes part in the comparison of `scenario`: a client is
+/// left out of the scenarios its caveat applies to, where its numbers come
+/// from watching less than the others.
 fn compared(runner: &Runner, scenario: Scenario) -> bool {
-    !(scenario.reopens() && runner.reopen_caveat.is_some())
+    runner.caveat_in(scenario).is_none()
 }
 
 /// Per client and measure: in how many cells it is the lowest, and how far
@@ -691,9 +694,10 @@ fn render_standing(out: &mut String, track: &TrackResults) {
     out.push_str(
         "For each client and measure, the cells (scenario and profile) where its median is \
          the lowest of all clients, or tied, out of the cells it is compared in, then its \
-         largest gap to the lowest where it is behind. A client whose reopen sync skips \
-         addresses the others check (see the `note` of the totals) is left out of the \
-         scenarios that reopen a wallet, on both sides of the comparison. `live-idle \
+         largest gap to the lowest where it is behind. A client that takes a shortcut and \
+         watches fewer addresses than the others in a scenario (see the `note` of the \
+         totals) is left out of that scenario, on both sides of the comparison. A cell \
+         left with a single client is not counted. `live-idle \
          bytes/h` is what the wallet costs kept open, at 6 blocks per hour, see the \
          live-idle section. Generated from the results like the rest of this report.\n\n",
     );
@@ -721,6 +725,9 @@ fn render_standing(out: &mut String, track: &TrackResults) {
                     else {
                         continue;
                     };
+                    if medians.len() < 2 {
+                        continue;
+                    }
                     let lowest = medians.iter().map(|(_, v)| *v).min().unwrap_or(own);
                     cells += 1;
                     if own <= lowest {
