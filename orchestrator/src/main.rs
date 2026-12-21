@@ -109,14 +109,17 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
             "pass either --all or at least one of --client, --scenario, --profile".to_string(),
         ));
     }
-    if let Some(runner) = clients.iter().find(|r| r.track != track) {
+    if let Some(runner) = clients.iter().find(|r| !r.tracks.contains(&track)) {
         return Err(Error::Args(format!(
-            "{} belongs to the {} track, pass --track {}",
-            runner.name, runner.track, runner.track
+            "{} is not in the {track} track",
+            runner.name
         )));
     }
     if clients.is_empty() {
-        clients = RUNNERS.iter().filter(|r| r.track == track).collect();
+        clients = RUNNERS
+            .iter()
+            .filter(|r| r.tracks.contains(&track))
+            .collect();
     }
     if scenarios.is_empty() {
         scenarios = Scenario::ALL.to_vec();

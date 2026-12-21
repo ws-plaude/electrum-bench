@@ -75,7 +75,7 @@ pub type Setup = fn(&Path) -> Result<(), Error>;
 
 pub struct Runner {
     pub name: &'static str,
-    pub track: Track,
+    pub tracks: &'static [Track],
     pub program: &'static str,
     /// The fixture key form this client imports.
     pub descriptor: fn(&Keys) -> &str,
@@ -87,7 +87,7 @@ pub struct Runner {
 pub const RUNNERS: &[Runner] = &[
     Runner {
         name: "bwk",
-        track: Track::Main,
+        tracks: &[Track::Main],
         program: "bench-bwk",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
@@ -95,7 +95,7 @@ pub const RUNNERS: &[Runner] = &[
     },
     Runner {
         name: "bwk-headers",
-        track: Track::Headers,
+        tracks: &[Track::Headers],
         program: "bench-bwk",
         descriptor: |keys| &keys.multipath,
         extra_args: &["--header-scanner"],
