@@ -98,7 +98,8 @@ OPTIONS:
     --results <dir>          where results are written (default: results)
     -h, --help               print this help
 
-CLIENTS:     main: bwk, electrum, bdk, gdk, sparrow, bluewallet, nunchuk
+CLIENTS:     main: bwk, bwk-headers, electrum, bdk, gdk, sparrow, bluewallet,
+                   nunchuk
              headers: bwk-headers, electrum
 SCENARIOS:   initial-empty, initial-funded, restart-idle, restart-blocks,
              restart-newtx, restart-gap, live-incoming, live-idle (small and

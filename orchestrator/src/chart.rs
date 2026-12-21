@@ -6,10 +6,10 @@ use std::cmp::Reverse;
 use crate::runner::{RUNNERS, Runner};
 
 /// Okabe-Ito, one per client in the order of [`RUNNERS`]. bwk-headers takes
-/// bwk's blue, the two are never in the same track. Its yellow is left out,
-/// too faint on white.
+/// a darker shade of bwk's blue, the same client. Its yellow is left out, too
+/// faint on white.
 const COLORS: [&str; 8] = [
-    "#0072B2", "#0072B2", "#D55E00", "#E69F00", "#009E73", "#56B4E9", "#CC79A7", "#000000",
+    "#0072B2", "#003A63", "#D55E00", "#E69F00", "#009E73", "#56B4E9", "#CC79A7", "#000000",
 ];
 const _: () = assert!(COLORS.len() == RUNNERS.len());
 

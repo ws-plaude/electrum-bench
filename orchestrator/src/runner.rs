@@ -38,7 +38,7 @@ const BDK_POLL_SECS: u64 = 30;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Track {
     /// Every client as it syncs by default, trusting the confirmations the
-    /// server reports.
+    /// server reports, and bwk with its header scanner next to it.
     Main,
     /// Clients syncing and validating the header chain.
     Headers,
@@ -141,7 +141,7 @@ pub const RUNNERS: &[Runner] = &[
     },
     Runner {
         name: "bwk-headers",
-        tracks: &[Track::Headers],
+        tracks: &[Track::Main, Track::Headers],
         program: "bench-bwk",
         descriptor: |keys| &keys.multipath,
         extra_args: &["--header-scanner"],
