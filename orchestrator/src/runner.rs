@@ -110,6 +110,17 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
     },
+    // Electrum always syncs and validates the header chain and the merkle
+    // proofs, it cannot be turned off.
+    Runner {
+        name: "electrum",
+        tracks: &[Track::Main, Track::Headers],
+        program: "bench-electrum",
+        descriptor: |keys| &keys.vpub,
+        extra_args: &[],
+        setup: None,
+        unsupported: &[],
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

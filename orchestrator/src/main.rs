@@ -57,8 +57,8 @@ OPTIONS:
     --results <dir>          where results are written (default: results)
     -h, --help               print this help
 
-CLIENTS:     main: bwk
-             headers: bwk-headers
+CLIENTS:     main: bwk, electrum
+             headers: bwk-headers, electrum
 SCENARIOS:   initial-empty, initial-funded, restart-idle, restart-blocks,
              restart-newtx, live-incoming
 PROFILES:    empty, small, medium, large
