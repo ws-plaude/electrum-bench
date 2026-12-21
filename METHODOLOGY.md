@@ -255,6 +255,16 @@ txs it holds, `full_scan` with stop gap 20 and batch size 5 on a fresh wallet,
 `sync` of the revealed spks on a reopened one, then apply and persist. Done is
 the call returning with the expected balance. Plain TCP, no TLS feature.
 
+- **Takes a shortcut that misses payments.** On a reopened wallet `sync`
+  only looks at the spks bdk itself revealed, and never at the gap past them.
+  A payment to an address past the last one bdk handed out, still inside the
+  gap limit (a second device using the same descriptor, a restored backup),
+  is not seen: `restart-gap` shows it on every profile where the payment
+  lands past bdk's revealed tip. bdk leaves it to the app to run `full_scan`
+  again at some point; its own example does not. A wallet that has to be
+  told to rescan from time to time to find its own money does not sync it.
+  bdk's low restart cost on small wallets comes from this shortcut, not from
+  a cheaper way to sync the same addresses.
 - Never subscribes to script hashes: it re-requests `get_history` for every
   revealed spk on each sync.
 - Fetches tx bodies one by one, a round-trip each.

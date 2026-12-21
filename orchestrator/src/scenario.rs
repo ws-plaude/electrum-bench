@@ -93,7 +93,7 @@ impl Scenario {
 
     /// Whether the client has synced once, and was closed, before the
     /// measured run.
-    fn reopens(self) -> bool {
+    pub fn reopens(self) -> bool {
         !matches!(self, Scenario::InitialEmpty | Scenario::InitialFunded)
     }
 }

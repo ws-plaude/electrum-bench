@@ -219,7 +219,14 @@ fn totals_row(runner: &Runner, scenario: Scenario, outcome: &Outcome) -> Vec<Str
     if paid {
         row.push(payment_cell(runs));
     }
-    row.push(if drift { "DRIFT" } else { "" }.to_string());
+    let mut notes = Vec::new();
+    if drift {
+        notes.push("DRIFT");
+    }
+    if scenario.reopens() {
+        notes.extend(runner.reopen_caveat);
+    }
+    row.push(notes.join("; "));
     row
 }
 
