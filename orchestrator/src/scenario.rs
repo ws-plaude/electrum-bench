@@ -16,7 +16,7 @@ use crate::{
     idle::{BLOCK_INTERVAL, Open},
     mitm::Mitm,
     node::{Bitcoind, Electrs},
-    profile::{Chain, Expected, INCOMING_SAT, Incoming, Profile},
+    profile::{Chain, Expected, INCOMING_SAT, Incoming, Profile, copy_dir},
     report::{Snapshot, Wire},
     runner::{AfterSync, Client, Runner, State},
     trace::{self, Follower, QUIET, SyncSpan},
@@ -213,6 +213,9 @@ pub struct Cell<'a> {
     pub chain: &'a Chain,
     /// How long `live-idle` keeps the wallet open after its sync.
     pub open_for: Duration,
+    /// The synced datadir a scenario that reopens the wallet starts from a
+    /// copy of, see [`sync_snapshot`]. `None` syncs one on each run.
+    pub snapshot: Option<&'a Path>,
 }
 
 /// The server stack of one run, started on a fresh copy of the chain.
@@ -246,14 +249,17 @@ impl Cell<'_> {
     pub fn run(&self, dir: &Path) -> Result<(Run, PathBuf), Error> {
         let mut server = Server::start(self.chain, dir)?;
         let datadir = dir.join("client");
-        fs::create_dir_all(&datadir).map_err(Error::io(&datadir))?;
-        if let Some(setup) = self.runner.setup {
-            setup(&datadir)?;
+        match self.snapshot {
+            Some(snapshot) => copy_dir(snapshot, &datadir)?,
+            None => {
+                new_datadir(self.runner, &datadir)?;
+                if self.scenario.reopens() {
+                    let upstream = server.electrs.addr();
+                    sync_unmeasured(self.keys, self.runner, self.chain, &upstream, &datadir, dir)?;
+                }
+            }
         }
         let balance = self.chain.expected.balance;
-        if self.scenario.reopens() {
-            self.sync_unmeasured(&server.electrs.addr(), &datadir, &dir.join("setup"))?;
-        }
         if self.scenario == Scenario::RestartBlocks {
             server.mine(self.chain, RESTART_BLOCKS)?;
         }
@@ -319,11 +325,7 @@ impl Cell<'_> {
     }
 
     fn wrong_state(&self, state: State, expected: u64) -> Error {
-        Error::WrongBalance {
-            runner: self.runner.name.to_string(),
-            balance: state.balance,
-            expected,
-        }
+        wrong_state(self.runner, state, expected)
     }
 
     /// `live-incoming`: sends the payment once the sync is quiet, then mines
@@ -374,28 +376,74 @@ impl Cell<'_> {
         thread::sleep((synced + self.open_for).saturating_duration_since(Instant::now()));
         Ok(blocks)
     }
+}
 
-    /// Syncs the client once through a proxy whose report is dropped, and
-    /// closes it, leaving its wallet in `datadir`.
-    fn sync_unmeasured(&self, upstream: &str, datadir: &Path, dir: &Path) -> Result<(), Error> {
-        let balance = self.chain.expected.balance;
-        let mitm = Mitm::start(upstream, dir)?;
-        let mut follower = mitm.follow()?;
-        let mut client = self.runner.start(
-            self.keys,
-            mitm.addr(),
-            datadir,
-            AfterSync::Wait,
-            dir.join("client.log"),
-        )?;
-        let settled = settle(&mut client, &mut follower, |s| s.balance == balance)?;
-        if settled.state.balance != balance {
-            return Err(self.wrong_state(settled.state, balance));
-        }
-        mitm.stop()?;
-        client.stop()?;
-        Ok(())
+fn wrong_state(runner: &Runner, state: State, expected: u64) -> Error {
+    Error::WrongBalance {
+        runner: runner.name.to_string(),
+        balance: state.balance,
+        expected,
     }
+}
+
+/// A fresh datadir for `runner` in `datadir`.
+fn new_datadir(runner: &Runner, datadir: &Path) -> Result<(), Error> {
+    fs::create_dir_all(datadir).map_err(Error::io(datadir))?;
+    if let Some(setup) = runner.setup {
+        setup(datadir)?;
+    }
+    Ok(())
+}
+
+/// Syncs `runner` once through a proxy whose report is dropped, and closes
+/// it, leaving its wallet in `datadir`. The proxy works in `dir/setup`.
+fn sync_unmeasured(
+    keys: &Keys,
+    runner: &Runner,
+    chain: &Chain,
+    upstream: &str,
+    datadir: &Path,
+    dir: &Path,
+) -> Result<(), Error> {
+    let balance = chain.expected.balance;
+    let setup = dir.join("setup");
+    let mitm = Mitm::start(upstream, &setup)?;
+    let mut follower = mitm.follow()?;
+    let mut client = runner.start(
+        keys,
+        mitm.addr(),
+        datadir,
+        AfterSync::Wait,
+        setup.join("client.log"),
+    )?;
+    let settled = settle(&mut client, &mut follower, |s| s.balance == balance)?;
+    if settled.state.balance != balance {
+        return Err(wrong_state(runner, settled.state, balance));
+    }
+    mitm.stop()?;
+    client.stop()?;
+    Ok(())
+}
+
+/// Syncs `runner` once on a copy of `chain` in `dir`, leaving the wallet
+/// every run of the scenarios that reopen it starts from a copy of, and
+/// nothing else. Returns its datadir.
+pub fn sync_snapshot(
+    keys: &Keys,
+    runner: &Runner,
+    chain: &Chain,
+    dir: &Path,
+) -> Result<PathBuf, Error> {
+    let server_dir = dir.join("server");
+    let server = Server::start(chain, &server_dir)?;
+    let datadir = dir.join("client");
+    new_datadir(runner, &datadir)?;
+    sync_unmeasured(keys, runner, chain, &server.electrs.addr(), &datadir, dir)?;
+    drop(server);
+    for done in [server_dir, dir.join("setup")] {
+        fs::remove_dir_all(&done).map_err(Error::io(&done))?;
+    }
+    Ok(datadir)
 }
 
 /// Waits until the client has printed a state and its sync traffic has been

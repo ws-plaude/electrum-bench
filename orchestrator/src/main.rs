@@ -22,27 +22,33 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::{
     error::Error,
     fixture::Keys,
     idle::BLOCK_INTERVAL,
-    profile::Profile,
+    profile::{Chain, Profile},
     report::Wire,
     results::{MATRIX_FILE, Matrix, NA_FILE, NotApplicable, VERSIONS_FILE, run_file},
     runner::{RUNNERS, Runner, Track},
-    scenario::{Cell, Payment, Scenario},
+    scenario::{Cell, Payment, Scenario, sync_snapshot},
     stats::Spread,
 };
 
 const REV_VAR: &str = "ELECTRUM_BENCH_REV";
 /// A JSON file naming the version of every pinned piece, written by the flake.
 const VERSIONS_VAR: &str = "ELECTRUM_BENCH_VERSIONS";
-const DEFAULT_REPEAT: usize = 5;
+const DEFAULT_REPEAT: usize = 3;
+/// A cell whose first run takes this long or more runs once: its numbers
+/// hold still across repeats, and its time is dominated by the client.
+const SHORT_RUN: Duration = Duration::from_secs(10);
 const DEFAULT_IDLE_SECS: u64 = 600;
 /// `live-idle` lasts at least this many block intervals, so it mines a block
 /// and sees it settle.
@@ -66,11 +72,12 @@ struct ReportArgs {
 
 struct Args {
     server: String,
-    track: Track,
+    tracks: Vec<Track>,
     clients: Vec<&'static Runner>,
     scenarios: Vec<Scenario>,
     profiles: Vec<Profile>,
     repeat: usize,
+    jobs: usize,
     results: PathBuf,
     open_for: Duration,
 }
@@ -83,17 +90,21 @@ USAGE:
                    [OPTIONS]
     electrum-bench report [--results <dir>] [--rev <rev>] [--out <file>]
 
-    Each of --client, --scenario and --profile can be repeated; one left out
-    selects all of its kind. --all selects the whole matrix of the track.
+    Each of --track, --client, --scenario and --profile can be repeated; one
+    left out selects all of its kind, but the track defaults to main. --all
+    selects the whole matrix of the tracks. A cell in several tracks runs once
+    and is written to each.
 
     `report` reads <results>/<rev>/ and writes the markdown report to <out>
     (default: REPORT.md) and <results>/<rev>/summary.csv. <rev> defaults to
     the flake revision of the bench.
 
 OPTIONS:
-    --track <main|headers>   the set of clients compared (default: main)
+    --track <main|headers>   a set of clients compared (default: main)
     --server <local>         the Electrum server to measure against (default: local)
-    --repeat <n>             runs per cell (default: 5)
+    --repeat <n>             runs of a cell whose first run is under 10 s (default: 3);
+                             a longer cell runs once
+    --jobs <n>               runs at once (default: half the CPUs)
     --idle-secs <n>          how long live-idle keeps the wallet open after its sync,
                              in real seconds (default: 600, at least 120)
     --results <dir>          where results are written (default: results)
@@ -104,7 +115,7 @@ CLIENTS:     main: bwk, bwk-headers, electrum, bdk, gdk, sparrow, bluewallet,
              headers: bwk-headers, electrum
 SCENARIOS:   initial-empty, initial-funded, restart-idle, restart-blocks,
              restart-newtx, restart-gap, live-incoming, live-idle (small and
-             large only, its cells run in parallel with the rest)
+             large only, run once each, all at once next to the rest)
 PROFILES:    empty, small, medium, large
 "
 }
@@ -140,12 +151,13 @@ fn parse_command(args: Vec<String>) -> Result<Command, Error> {
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
     let mut server = LOCAL.to_string();
-    let mut track = Track::Main;
+    let mut tracks = Vec::new();
     let mut clients = Vec::new();
     let mut scenarios = Vec::new();
     let mut profiles = Vec::new();
     let mut all = false;
     let mut repeat = DEFAULT_REPEAT;
+    let mut jobs = thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
     let mut results = PathBuf::from(DEFAULT_RESULTS);
     let min_idle = BLOCK_INTERVAL * MIN_IDLE_BLOCKS;
     let mut open_for = Duration::from_secs(DEFAULT_IDLE_SECS);
@@ -157,19 +169,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
         };
         match arg.as_str() {
             "--server" => server = value()?,
-            "--track" => track = value()?.parse()?,
+            "--track" => tracks.push(value()?.parse()?),
             "--client" => clients.push(Runner::find(&value()?)?),
             "--scenario" => scenarios.push(value()?.parse()?),
             "--profile" => profiles.push(value()?.parse()?),
             "--all" => all = true,
-            "--repeat" => {
-                let v = value()?;
-                repeat = v
-                    .parse()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| Error::Args(format!("invalid --repeat: {v}")))?;
-            }
+            "--repeat" => repeat = positive(&arg, &value()?)?,
+            "--jobs" => jobs = positive(&arg, &value()?)?,
             "--results" => results = PathBuf::from(value()?),
             "--idle-secs" => {
                 let v = value()?;
@@ -198,17 +204,19 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
             "pass either --all or at least one of --client, --scenario, --profile".to_string(),
         ));
     }
-    if let Some(runner) = clients.iter().find(|r| !r.tracks.contains(&track)) {
+    if tracks.is_empty() {
+        tracks.push(Track::Main);
+    }
+    tracks.dedup();
+    let in_tracks = |r: &Runner| tracks.iter().any(|t| r.tracks.contains(t));
+    if let Some(runner) = clients.iter().find(|r| !in_tracks(r)) {
         return Err(Error::Args(format!(
-            "{} is not in the {track} track",
+            "{} is in none of the tracks selected",
             runner.name
         )));
     }
     if clients.is_empty() {
-        clients = RUNNERS
-            .iter()
-            .filter(|r| r.tracks.contains(&track))
-            .collect();
+        clients = RUNNERS.iter().filter(|r| in_tracks(r)).collect();
     }
     if scenarios.is_empty() {
         scenarios = Scenario::ALL.to_vec();
@@ -218,14 +226,23 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
     }
     Ok(Args {
         server,
-        track,
+        tracks,
         clients,
         scenarios,
         profiles,
         repeat,
+        jobs,
         results,
         open_for,
     })
+}
+
+fn positive(arg: &str, value: &str) -> Result<usize, Error> {
+    value
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| Error::Args(format!("invalid {arg}: {value}")))
 }
 
 /// Bytes and calls of every repeat must match; a mismatch is drift.
@@ -254,39 +271,46 @@ fn missed(payments: &[Option<Payment>]) -> String {
     format!(" missed {missed}/{}", payments.len())
 }
 
-/// Prints one line per cell, and every repeat when they drift.
-fn summarize(
-    label: &str,
-    wires: &[Wire],
-    sync_ms: &[Option<u64>],
-    elapsed_ms: &[Option<u64>],
-    payments: &[Option<Payment>],
-) {
+/// What the summary keeps of a run once it is written.
+struct Outcome {
+    wire: Wire,
+    sync_ms: Option<u64>,
+    elapsed_ms: Option<u64>,
+    payment: Option<Payment>,
+}
+
+/// One line per cell, and one per repeat when they drift.
+fn summarize(label: &str, runs: &[Outcome]) -> String {
+    let wires: Vec<Wire> = runs.iter().map(|r| r.wire).collect();
+    let sync_ms: Vec<Option<u64>> = runs.iter().map(|r| r.sync_ms).collect();
+    let elapsed_ms: Vec<Option<u64>> = runs.iter().map(|r| r.elapsed_ms).collect();
+    let payments: Vec<Option<Payment>> = runs.iter().map(|r| r.payment).collect();
     let w = wires[0];
     let rtt_min = wires.iter().map(|w| w.round_trips).min().unwrap_or(0);
     let rtt_max = wires.iter().map(|w| w.round_trips).max().unwrap_or(0);
-    let drift = if drifts(wires) { "  DRIFT" } else { "" };
-    println!(
-        "{label}: up {} down {} calls {} rtt {rtt_min}..{rtt_max} conns {} sync {} elapsed {}{}{drift}",
+    let drift = if drifts(&wires) { "  DRIFT" } else { "" };
+    let mut out = format!(
+        "{label}: up {} down {} calls {} rtt {rtt_min}..{rtt_max} conns {} sync {} elapsed {}{}{drift}\n",
         w.bytes_up,
         w.bytes_down,
         w.calls,
         w.connections,
-        timing(sync_ms),
-        timing(elapsed_ms),
-        missed(payments),
+        timing(&sync_ms),
+        timing(&elapsed_ms),
+        missed(&payments),
     );
     if !drift.is_empty() {
         for (n, w) in wires.iter().enumerate() {
-            println!(
-                "    run-{}: up {} down {} calls {}",
+            out.push_str(&format!(
+                "    run-{}: up {} down {} calls {}\n",
                 n + 1,
                 w.bytes_up,
                 w.bytes_down,
                 w.calls
-            );
+            ));
         }
     }
+    out
 }
 
 fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), Error> {
@@ -297,44 +321,118 @@ fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(), Error> {
     fs::write(path, json).map_err(Error::io(path))
 }
 
-/// Runs every repeat of one cell and writes its results into `out`. Returns
-/// whether every run was fully attributed.
-fn run_cell(
-    cell: &Cell,
-    label: &str,
-    repeat: usize,
-    work: &Path,
-    out: &Path,
-) -> Result<bool, Error> {
-    fs::create_dir_all(out).map_err(Error::io(out))?;
-    let mut wires = Vec::with_capacity(repeat);
-    let mut sync_ms = Vec::with_capacity(repeat);
-    let mut elapsed_ms = Vec::with_capacity(repeat);
-    let mut payments = Vec::with_capacity(repeat);
-    let mut attributed = true;
-    for n in 1..=repeat {
-        let dir = work.join(format!("run-{n}"));
-        let (run, trace) = cell.run(&dir)?;
-        write_json(&out.join(run_file(n)), &run)?;
-        let trace_out = out.join(format!("run-{n}.jsonl"));
-        fs::copy(&trace, &trace_out).map_err(Error::io(&trace))?;
-        let wire = run.wire;
-        if wire.unattributed > 0 {
+/// A cell of the matrix, the directories its runs are written to, one per
+/// track it is in, and the outcome of each run.
+struct Planned<'a> {
+    cell: Cell<'a>,
+    label: String,
+    work: PathBuf,
+    outs: Vec<PathBuf>,
+    runs: Mutex<Vec<Option<Outcome>>>,
+}
+
+impl Planned<'_> {
+    /// Runs repeat `n` and writes it to every track of the cell. Returns how
+    /// long the run took.
+    fn run(&self, n: usize) -> Result<Duration, Error> {
+        let start = Instant::now();
+        let dir = self.work.join(format!("run-{n}"));
+        let (run, trace) = self.cell.run(&dir)?;
+        let took = start.elapsed();
+        for out in &self.outs {
+            write_json(&out.join(run_file(n)), &run)?;
+            let trace_out = out.join(format!("run-{n}.jsonl"));
+            fs::copy(&trace, &trace_out).map_err(Error::io(&trace))?;
+        }
+        fs::remove_dir_all(&dir).map_err(Error::io(&dir))?;
+        if run.wire.unattributed > 0 {
             eprintln!(
                 "WARNING: {} unattributed elements in {}",
-                wire.unattributed,
-                out.join(run_file(n)).display()
+                run.wire.unattributed,
+                self.outs[0].join(run_file(n)).display()
             );
-            attributed = false;
         }
-        wires.push(wire);
-        sync_ms.push(run.sync_ms);
-        elapsed_ms.push(run.states.first().map(|s| s.elapsed_ms));
-        payments.push(run.payment);
-        fs::remove_dir_all(&dir).map_err(Error::io(&dir))?;
+        let mut runs = self.runs.lock().expect("no run panics holding it");
+        if runs.len() < n {
+            runs.resize_with(n, || None);
+        }
+        runs[n - 1] = Some(Outcome {
+            wire: run.wire,
+            sync_ms: run.sync_ms,
+            elapsed_ms: run.states.first().map(|s| s.elapsed_ms),
+            payment: run.payment,
+        });
+        println!("{} run-{n}: {} s", self.label, took.as_secs());
+        Ok(took)
     }
-    summarize(label, &wires, &sync_ms, &elapsed_ms, &payments);
-    Ok(attributed)
+
+    /// The summary of the runs done, and whether every one was fully
+    /// attributed.
+    fn summary(&self) -> (String, bool) {
+        let runs = self.runs.lock().expect("no run panics holding it");
+        let runs: Vec<&Outcome> = runs.iter().flatten().collect();
+        let attributed = runs.iter().all(|r| r.wire.unattributed == 0);
+        let owned: Vec<Outcome> = runs
+            .iter()
+            .map(|r| Outcome {
+                wire: r.wire,
+                sync_ms: r.sync_ms,
+                elapsed_ms: r.elapsed_ms,
+                payment: r.payment,
+            })
+            .collect();
+        (summarize(&self.label, &owned), attributed)
+    }
+}
+
+/// Runs `work` on every item on `workers` threads, and returns what each
+/// returned, in order. Stops handing out items at the first error, and
+/// returns it.
+fn pool<T: Sync, R: Send>(
+    items: &[T],
+    workers: usize,
+    label: impl Fn(&T) -> String + Sync,
+    work: impl Fn(&T) -> Result<R, Error> + Sync,
+) -> Result<Vec<R>, Error> {
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
+    let failed = Mutex::new(None);
+    thread::scope(|scope| {
+        for _ in 0..workers.min(items.len()) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(index) else {
+                        return;
+                    };
+                    if failed.lock().expect("no work panics holding it").is_some() {
+                        return;
+                    }
+                    match work(item) {
+                        Ok(result) => {
+                            done.lock().expect("no work panics holding it")[index] = Some(result);
+                        }
+                        Err(e) => {
+                            eprintln!("error: {}: {e}", label(item));
+                            failed
+                                .lock()
+                                .expect("no work panics holding it")
+                                .get_or_insert(e);
+                        }
+                    }
+                }
+            });
+        }
+    });
+    if let Some(e) = failed.into_inner().expect("no work panics holding it") {
+        return Err(e);
+    }
+    Ok(done
+        .into_inner()
+        .expect("no work panics holding it")
+        .into_iter()
+        .map(|r| r.expect("every item ran without an error"))
+        .collect())
 }
 
 /// Records a cell the client cannot run as N/A, with its reason.
@@ -348,7 +446,48 @@ fn skip_cell(label: &str, reason: &'static str, out: &Path) -> Result<(), Error>
     Ok(())
 }
 
+/// Funds every profile at once, each on a bitcoind of its own.
+fn build_chains(profiles: &[Profile], keys: &Keys, work: &Path) -> Result<Vec<Chain>, Error> {
+    let start = Instant::now();
+    thread::scope(|scope| {
+        let builds: Vec<_> = profiles
+            .iter()
+            .map(|&profile| {
+                scope.spawn(move || {
+                    let chain =
+                        profile::build(profile, keys, &work.join(profile.name()).join("chain"));
+                    println!(
+                        "funded profile {profile} in {} s",
+                        start.elapsed().as_secs()
+                    );
+                    chain
+                })
+            })
+            .collect();
+        builds
+            .into_iter()
+            .map(|build| build.join().expect("a profile build does not panic"))
+            .collect()
+    })
+}
+
+/// Syncs each client of `needed` once on its chain, in its directory.
+/// Returns the datadirs, in the order of `needed`.
+fn sync_snapshots(
+    needed: &[(&Runner, &Chain, PathBuf)],
+    keys: &Keys,
+    jobs: usize,
+) -> Result<Vec<PathBuf>, Error> {
+    pool(
+        needed,
+        jobs,
+        |(runner, _, dir)| format!("{} snapshot in {}", runner.name, dir.display()),
+        |&(runner, chain, ref dir)| sync_snapshot(keys, runner, chain, dir),
+    )
+}
+
 fn run_matrix(args: &Args, rev: &str, work: &Path) -> Result<bool, Error> {
+    let start = Instant::now();
     let keys = Keys::derive()?;
     let rev_dir = args.results.join(rev);
     fs::create_dir_all(&rev_dir).map_err(Error::io(&rev_dir))?;
@@ -359,75 +498,146 @@ fn run_matrix(args: &Args, rev: &str, work: &Path) -> Result<bool, Error> {
     let raw = fs::read(&versions).map_err(Error::io(&versions))?;
     let versions_out = rev_dir.join(VERSIONS_FILE);
     fs::write(&versions_out, raw).map_err(Error::io(&versions_out))?;
-    let out = rev_dir.join(args.track.name()).join(&args.server);
-    fs::create_dir_all(&out).map_err(Error::io(&out))?;
     let matrix = Matrix {
         date: time::OffsetDateTime::now_utc().date().to_string(),
         repeat: args.repeat,
     };
-    write_json(&out.join(MATRIX_FILE), &matrix)?;
+    let track_dir = |track: Track| rev_dir.join(track.name()).join(&args.server);
+    for &track in &args.tracks {
+        let out = track_dir(track);
+        fs::create_dir_all(&out).map_err(Error::io(&out))?;
+        write_json(&out.join(MATRIX_FILE), &matrix)?;
+    }
 
-    // live-idle cells last real minutes and idle most of it: each runs in a
-    // thread of its own, next to the rest of the matrix.
-    thread::scope(|scope| {
-        let mut attributed = true;
-        let mut idle_cells = Vec::new();
-        for &profile in &args.profiles {
-            let cells: Vec<(&Runner, Scenario)> = args
-                .clients
-                .iter()
-                .flat_map(|&runner| {
-                    args.scenarios
-                        .iter()
-                        .filter(|sc| sc.applies_to(profile))
-                        .map(move |&sc| (runner, sc))
-                })
-                .collect();
-            if cells.is_empty() {
-                continue;
-            }
-            println!("funding profile {profile}");
-            let profile_work = work.join(profile.name());
-            let chain = Arc::new(profile::build(
-                profile,
-                &keys,
-                &profile_work.join("template"),
-            )?);
-            for (runner, scenario) in cells {
-                let cell_out = out
-                    .join(runner.name)
-                    .join(scenario.name())
-                    .join(profile.name());
+    let profiles: Vec<Profile> = args
+        .profiles
+        .iter()
+        .copied()
+        .filter(|&p| args.scenarios.iter().any(|sc| sc.applies_to(p)))
+        .collect();
+    let chains = build_chains(&profiles, &keys, work)?;
+
+    let mut wanted = Vec::new();
+    // The largest profile first: its runs are the longest.
+    for (&profile, chain) in profiles.iter().zip(&chains).rev() {
+        for &runner in &args.clients {
+            for &scenario in args.scenarios.iter().filter(|sc| sc.applies_to(profile)) {
+                let outs: Vec<PathBuf> = args
+                    .tracks
+                    .iter()
+                    .filter(|t| runner.tracks.contains(t))
+                    .map(|&t| {
+                        track_dir(t)
+                            .join(runner.name)
+                            .join(scenario.name())
+                            .join(profile.name())
+                    })
+                    .collect();
                 let label = format!("{:<14} {:<15} {profile:<7}", runner.name, scenario.name());
                 if let Some(reason) = runner.unsupported_reason(scenario) {
-                    skip_cell(&label, reason, &cell_out)?;
+                    for out in &outs {
+                        skip_cell(&label, reason, out)?;
+                    }
                     continue;
                 }
-                let cell_work = profile_work.join(runner.name).join(scenario.name());
-                let chain_cloned = chain.clone();
-                let keys = &keys;
-                let run = move || {
-                    let cell = Cell {
-                        keys,
-                        runner,
-                        scenario,
-                        chain: &chain_cloned,
-                        open_for: args.open_for,
-                    };
-                    run_cell(&cell, &label, args.repeat, &cell_work, &cell_out)
-                };
-                if scenario == Scenario::LiveIdle {
-                    idle_cells.push(scope.spawn(run));
-                } else {
-                    attributed &= run()?;
+                for out in &outs {
+                    fs::create_dir_all(out).map_err(Error::io(out))?;
                 }
+                wanted.push((profile, chain, runner, scenario, label, outs));
             }
         }
-        for cell in idle_cells {
-            attributed &= cell.join().expect("a live-idle cell does not panic")?;
+    }
+
+    let mut needed: Vec<(&Runner, &Chain, PathBuf)> = Vec::new();
+    for (profile, chain, runner, scenario, _, _) in &wanted {
+        let dir = work.join(profile.name()).join(runner.name).join("snapshot");
+        if scenario.reopens() && !needed.iter().any(|(_, _, d)| *d == dir) {
+            needed.push((runner, chain, dir));
         }
-        Ok(attributed)
-    })
+    }
+    let snapshots_start = Instant::now();
+    let snapshots = sync_snapshots(&needed, &keys, args.jobs)?;
+    println!(
+        "synced {} snapshots in {} s",
+        snapshots.len(),
+        snapshots_start.elapsed().as_secs()
+    );
+
+    let cells: Vec<Planned> = wanted
+        .into_iter()
+        .map(|(profile, chain, runner, scenario, label, outs)| {
+            let snapshot_dir = work.join(profile.name()).join(runner.name).join("snapshot");
+            let snapshot = scenario
+                .reopens()
+                .then(|| {
+                    needed
+                        .iter()
+                        .position(|(_, _, dir)| *dir == snapshot_dir)
+                        .map(|i| snapshots[i].as_path())
+                })
+                .flatten();
+            Planned {
+                cell: Cell {
+                    keys: &keys,
+                    runner,
+                    scenario,
+                    chain,
+                    open_for: args.open_for,
+                    snapshot,
+                },
+                label,
+                work: work
+                    .join(profile.name())
+                    .join(runner.name)
+                    .join(scenario.name()),
+                outs,
+                runs: Mutex::new(Vec::new()),
+            }
+        })
+        .collect();
+
+    // live-idle cells last real minutes and idle most of it: they all run
+    // at once on threads of their own, next to the pool.
+    let (idle, rest): (Vec<&Planned>, Vec<&Planned>) = cells
+        .iter()
+        .partition(|p| p.cell.scenario == Scenario::LiveIdle);
+    thread::scope(|scope| {
+        let idle_runs: Vec<_> = idle
+            .iter()
+            .map(|planned| scope.spawn(move || planned.run(1)))
+            .collect();
+        let firsts = pool(&rest, args.jobs, |p| p.label.clone(), |p| p.run(1))?;
+        let repeats: Vec<(&Planned, usize)> = rest
+            .iter()
+            .zip(&firsts)
+            .filter(|(_, took)| **took < SHORT_RUN)
+            .flat_map(|(&planned, _)| (2..=args.repeat).map(move |n| (planned, n)))
+            .collect();
+        pool(
+            &repeats,
+            args.jobs,
+            |(p, n)| format!("{} run-{n}", p.label),
+            |&(p, n)| p.run(n),
+        )?;
+        for idle_run in idle_runs {
+            idle_run.join().expect("a live-idle run does not panic")?;
+        }
+        Ok::<(), Error>(())
+    })?;
+
+    let mut attributed = true;
+    for planned in &cells {
+        let (summary, all) = planned.summary();
+        print!("{summary}");
+        attributed &= all;
+    }
+    println!(
+        "{} cells on {} jobs in {} s",
+        cells.len(),
+        args.jobs,
+        start.elapsed().as_secs()
+    );
+    Ok(attributed)
 }
 
 fn run(args: Args) -> Result<bool, Error> {
