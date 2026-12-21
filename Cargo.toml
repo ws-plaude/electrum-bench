@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bench-bwk"]
+members = ["bench-bwk", "orchestrator"]
 
 [workspace.package]
 edition = "2024"

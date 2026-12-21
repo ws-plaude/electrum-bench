@@ -1,0 +1,249 @@
+//! Client runners and the contract they all follow:
+//!
+//! `<program> --descriptor <d> --server <host:port> --datadir <dir>
+//! [--expect-balance <sat>] [--watch <secs>] <extra args>`
+//!
+//! A runner opens or creates its wallet in `datadir` and syncs. Once synced,
+//! with the expected confirmed balance when one is given, it prints one JSON
+//! line `{"balance", "tx_count", "elapsed_ms"}`, `balance` being the confirmed
+//! balance and `tx_count` counting mempool txs too. Under `--watch` it then
+//! prints a new line on every change of that state. It exits once its stdin
+//! is closed, so the traffic after its done line is still counted.
+
+use std::{
+    fmt,
+    fs::File,
+    io::{BufRead, BufReader},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    str::FromStr,
+    sync::mpsc::{self, RecvTimeoutError},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{error::Error, fixture::Keys, wait};
+
+const STATE_TIMEOUT: Duration = Duration::from_secs(600);
+const STOP_TIMEOUT: Duration = Duration::from_secs(60);
+/// Upper bound of a `--watch` run, the orchestrator closes it earlier.
+const WATCH_SECS: u64 = 3600;
+
+/// A set of clients compared with each other, its results kept apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Track {
+    /// Every client as it syncs by default, trusting the confirmations the
+    /// server reports.
+    Main,
+    /// Clients syncing and validating the header chain.
+    Headers,
+}
+
+impl Track {
+    pub const ALL: [Track; 2] = [Track::Main, Track::Headers];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Track::Main => "main",
+            Track::Headers => "headers",
+        }
+    }
+}
+
+impl fmt::Display for Track {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Track {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self, Error> {
+        Track::ALL
+            .into_iter()
+            .find(|t| t.name() == s)
+            .ok_or_else(|| Error::Args(format!("unknown track: {s}")))
+    }
+}
+
+/// Prepares a client's fresh datadir.
+pub type Setup = fn(&Path) -> Result<(), Error>;
+
+pub struct Runner {
+    pub name: &'static str,
+    pub track: Track,
+    pub program: &'static str,
+    /// The fixture key form this client imports.
+    pub descriptor: fn(&Keys) -> &str,
+    pub extra_args: &'static [&'static str],
+    /// Runs once on the fresh datadir, before the client first starts.
+    pub setup: Option<Setup>,
+}
+
+pub const RUNNERS: &[Runner] = &[
+    Runner {
+        name: "bwk",
+        track: Track::Main,
+        program: "bench-bwk",
+        descriptor: |keys| &keys.multipath,
+        extra_args: &[],
+        setup: None,
+    },
+    Runner {
+        name: "bwk-headers",
+        track: Track::Headers,
+        program: "bench-bwk",
+        descriptor: |keys| &keys.multipath,
+        extra_args: &["--header-scanner"],
+        setup: None,
+    },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    pub balance: u64,
+    pub tx_count: usize,
+    pub elapsed_ms: u64,
+}
+
+/// A running client, see the module doc for its contract.
+pub struct Client {
+    name: &'static str,
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: mpsc::Receiver<String>,
+    log: PathBuf,
+    pub states: Vec<State>,
+}
+
+impl Runner {
+    pub fn find(name: &str) -> Result<&'static Runner, Error> {
+        RUNNERS
+            .iter()
+            .find(|r| r.name == name)
+            .ok_or_else(|| Error::Args(format!("unknown client: {name}")))
+    }
+
+    /// Starts the client against `server`, its stderr in `log`.
+    pub fn start(
+        &self,
+        keys: &Keys,
+        server: &str,
+        datadir: &Path,
+        expect_balance: Option<u64>,
+        watch: bool,
+        log: PathBuf,
+    ) -> Result<Client, Error> {
+        let mut command = Command::new(self.program);
+        command
+            .args(["--descriptor", (self.descriptor)(keys), "--server", server])
+            .arg("--datadir")
+            .arg(datadir);
+        if let Some(sat) = expect_balance {
+            command.args(["--expect-balance".to_string(), sat.to_string()]);
+        }
+        if watch {
+            command.args(["--watch".to_string(), WATCH_SECS.to_string()]);
+        }
+        command.args(self.extra_args);
+        let stderr = File::create(&log).map_err(Error::io(&log))?;
+        // A group of its own, so a kill reaches the daemons it starts too.
+        let mut child = command
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .spawn()
+            .map_err(|source| Error::Spawn {
+                program: self.program.to_string(),
+                source,
+            })?;
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let (sender, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(Client {
+            name: self.name,
+            stdin: child.stdin.take(),
+            child,
+            lines,
+            log,
+            states: Vec::new(),
+        })
+    }
+}
+
+impl Client {
+    /// Waits for a state line matching `reached`, described by `what`.
+    pub fn wait_state(
+        &mut self,
+        what: &str,
+        reached: impl Fn(&State) -> bool,
+    ) -> Result<State, Error> {
+        let start = Instant::now();
+        loop {
+            let left = STATE_TIMEOUT.saturating_sub(start.elapsed());
+            let line = match self.lines.recv_timeout(left) {
+                Ok(line) => line,
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(Error::Timeout {
+                        what: format!("{} to reach {what}", self.name),
+                        secs: STATE_TIMEOUT.as_secs(),
+                    });
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(Error::RunnerGone {
+                        runner: self.name.to_string(),
+                        what: what.to_string(),
+                        log: self.log.clone(),
+                    });
+                }
+            };
+            let state: State = serde_json::from_str(&line).map_err(|source| Error::RunnerLine {
+                runner: self.name.to_string(),
+                line: line.clone(),
+                source,
+            })?;
+            self.states.push(state);
+            if reached(&state) {
+                return Ok(state);
+            }
+        }
+    }
+
+    /// Closes the client's stdin and waits for it to exit cleanly.
+    pub fn stop(mut self) -> Result<Vec<State>, Error> {
+        drop(self.stdin.take());
+        let log = self.log.clone();
+        let status = wait::until(&format!("{} to exit", self.name), STOP_TIMEOUT, || {
+            self.child.try_wait().map_err(Error::io(&log))
+        })?;
+        if !status.success() {
+            return Err(Error::Exited {
+                program: self.name.to_string(),
+                status,
+                log,
+            });
+        }
+        Ok(std::mem::take(&mut self.states))
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let group = libc::pid_t::try_from(self.child.id()).expect("pid fits a pid_t");
+        // SAFETY: plain kill(2) on the process group of our own child, which
+        // has not been reaped.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+        let _ = self.child.wait();
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "orchestrator"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "electrum-bench"
+path = "src/main.rs"
+
+[dependencies]
+bip39 = "2.2"
+bitcoin = { version = "0.32", features = ["base64"] }
+bwk-backoff = { git = "https://github.com/ws-plaude/bwk", rev = "a6d09a70a4981571bca5bb59c9008b9ed0b7b786" }
+libc = "0.2"
+rand = "0.9"
+rand_chacha = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["json"] }

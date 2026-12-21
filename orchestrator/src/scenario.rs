@@ -1,0 +1,223 @@
+//! The scenarios a client is measured on, and one measured run of a cell.
+
+use std::{
+    fmt, fs,
+    path::{Path, PathBuf},
+    str::FromStr,
+};
+
+use serde::Serialize;
+
+use crate::{
+    error::Error,
+    fixture::Keys,
+    mitm::Mitm,
+    node::{Bitcoind, Electrs},
+    profile::{Chain, Expected, INCOMING_SAT, Profile},
+    report::Snapshot,
+    runner::{Runner, State},
+};
+
+/// Blocks mined while the client is closed in `restart-blocks`.
+const RESTART_BLOCKS: u32 = 6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scenario {
+    InitialEmpty,
+    InitialFunded,
+    RestartIdle,
+    RestartBlocks,
+    RestartNewtx,
+    LiveIncoming,
+}
+
+impl Scenario {
+    pub const ALL: [Scenario; 6] = [
+        Scenario::InitialEmpty,
+        Scenario::InitialFunded,
+        Scenario::RestartIdle,
+        Scenario::RestartBlocks,
+        Scenario::RestartNewtx,
+        Scenario::LiveIncoming,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scenario::InitialEmpty => "initial-empty",
+            Scenario::InitialFunded => "initial-funded",
+            Scenario::RestartIdle => "restart-idle",
+            Scenario::RestartBlocks => "restart-blocks",
+            Scenario::RestartNewtx => "restart-newtx",
+            Scenario::LiveIncoming => "live-incoming",
+        }
+    }
+
+    /// `initial-empty` is the first sync of a wallet with no history and
+    /// `initial-funded` the first sync of one with some, so each runs on its
+    /// kind of profile only.
+    pub fn applies_to(self, profile: Profile) -> bool {
+        match self {
+            Scenario::InitialEmpty => profile == Profile::Empty,
+            Scenario::InitialFunded => profile != Profile::Empty,
+            _ => true,
+        }
+    }
+
+    /// Whether the client has synced once, and was closed, before the
+    /// measured run.
+    fn reopens(self) -> bool {
+        !matches!(self, Scenario::InitialEmpty | Scenario::InitialFunded)
+    }
+}
+
+impl fmt::Display for Scenario {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Scenario {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self, Error> {
+        Scenario::ALL
+            .into_iter()
+            .find(|sc| sc.name() == s)
+            .ok_or_else(|| Error::Args(format!("unknown scenario: {s}")))
+    }
+}
+
+/// A point of the measured run, in seconds on the proxy clock, so the trace
+/// can be split there.
+#[derive(Debug, Serialize)]
+pub struct Mark {
+    pub label: &'static str,
+    pub secs: f64,
+}
+
+/// One measured run, as written to `run-N.json`.
+#[derive(Debug, Serialize)]
+pub struct Run {
+    pub expected: Expected,
+    pub states: Vec<State>,
+    pub marks: Vec<Mark>,
+    pub report: Snapshot,
+}
+
+pub struct Cell<'a> {
+    pub keys: &'a Keys,
+    pub runner: &'a Runner,
+    pub scenario: Scenario,
+    pub chain: &'a Chain,
+}
+
+/// The server stack of one run, started on a fresh copy of the chain.
+struct Server {
+    bitcoind: Bitcoind,
+    electrs: Electrs,
+}
+
+impl Server {
+    fn start(chain: &Chain, dir: &Path) -> Result<Self, Error> {
+        let bitcoind = chain.start(&dir.join("bitcoind"))?;
+        let mut electrs = Electrs::start(&dir.join("electrs"), &bitcoind)?;
+        electrs.wait_synced(&bitcoind)?;
+        Ok(Self { bitcoind, electrs })
+    }
+
+    fn mine(&mut self, chain: &Chain, blocks: u32) -> Result<(), Error> {
+        chain.mine(&self.bitcoind, blocks)?;
+        self.electrs.wait_synced(&self.bitcoind)
+    }
+}
+
+impl Cell<'_> {
+    /// Runs the cell once in `dir`. Returns the run and the path of its
+    /// trace.
+    pub fn run(&self, dir: &Path) -> Result<(Run, PathBuf), Error> {
+        let mut server = Server::start(self.chain, dir)?;
+        let datadir = dir.join("client");
+        fs::create_dir_all(&datadir).map_err(Error::io(&datadir))?;
+        if let Some(setup) = self.runner.setup {
+            setup(&datadir)?;
+        }
+        let balance = self.chain.expected.balance;
+        if self.scenario.reopens() {
+            self.sync_unmeasured(&server.electrs.addr(), &datadir, &dir.join("setup"))?;
+        }
+        let balance = match self.scenario {
+            Scenario::RestartBlocks => {
+                server.mine(self.chain, RESTART_BLOCKS)?;
+                balance
+            }
+            Scenario::RestartNewtx => {
+                self.chain.send_incoming(&server.bitcoind)?;
+                server.mine(self.chain, 1)?;
+                balance + INCOMING_SAT
+            }
+            _ => balance,
+        };
+
+        let measured = dir.join("measured");
+        let mitm = Mitm::start(&server.electrs.addr(), &measured)?;
+        let mut client = self.runner.start(
+            self.keys,
+            mitm.addr(),
+            &datadir,
+            Some(balance),
+            self.scenario == Scenario::LiveIncoming,
+            measured.join("client.log"),
+        )?;
+        let synced = client.wait_state("the expected balance", |s| s.balance == balance)?;
+        let mut marks = Vec::new();
+        if self.scenario == Scenario::LiveIncoming {
+            mitm.wait_quiet()?;
+            marks.push(Mark {
+                label: "incoming-sent",
+                secs: mitm.elapsed_secs(),
+            });
+            self.chain.send_incoming(&server.bitcoind)?;
+            client.wait_state("the incoming tx in its mempool", |s| {
+                s.tx_count == synced.tx_count + 1
+            })?;
+            marks.push(Mark {
+                label: "incoming-mined",
+                secs: mitm.elapsed_secs(),
+            });
+            server.mine(self.chain, 1)?;
+            client.wait_state("the incoming tx confirmed", |s| {
+                s.balance == balance + INCOMING_SAT
+            })?;
+        }
+        mitm.wait_quiet()?;
+        let report = mitm.stop()?;
+        let states = client.stop()?;
+        let run = Run {
+            expected: self.chain.expected,
+            states,
+            marks,
+            report,
+        };
+        Ok((run, measured.join("trace.jsonl")))
+    }
+
+    /// Syncs the client once through a proxy whose report is dropped, and
+    /// closes it, leaving its wallet in `datadir`.
+    fn sync_unmeasured(&self, upstream: &str, datadir: &Path, dir: &Path) -> Result<(), Error> {
+        let balance = self.chain.expected.balance;
+        let mitm = Mitm::start(upstream, dir)?;
+        let mut client = self.runner.start(
+            self.keys,
+            mitm.addr(),
+            datadir,
+            Some(balance),
+            false,
+            dir.join("client.log"),
+        )?;
+        client.wait_state("the funded balance", |s| s.balance == balance)?;
+        mitm.wait_quiet()?;
+        mitm.stop()?;
+        client.stop()?;
+        Ok(())
+    }
+}
