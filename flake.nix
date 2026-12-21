@@ -18,11 +18,30 @@
         "aarch64-linux"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      rev = self.shortRev or self.dirtyShortRev;
       bwkMitm = pkgs: pkgs.callPackage ./nix/bwk-mitm.nix { inherit bwk; };
+      workspace = pkgs: pkgs.callPackage ./nix/workspace.nix { };
+      bench =
+        pkgs:
+        pkgs.callPackage ./nix/bench.nix {
+          bwk-mitm = bwkMitm pkgs;
+          workspace = workspace pkgs;
+          inherit rev;
+        };
     in
     {
       packages = forAllSystems (pkgs: {
         bwk-mitm = bwkMitm pkgs;
+        workspace = workspace pkgs;
+        bench = bench pkgs;
+        default = bench pkgs;
+      });
+
+      apps = forAllSystems (pkgs: {
+        bench = {
+          type = "app";
+          program = "${bench pkgs}/bin/electrum-bench";
+        };
       });
 
       devShells = forAllSystems (pkgs: {
@@ -38,6 +57,11 @@
             pkg-config
             openssl
           ];
+          ELECTRUM_BENCH_REV = rev;
+          # Runners built by cargo, for `cargo run -p orchestrator`.
+          shellHook = ''
+            export PATH="$PWD/target/debug:$PATH"
+          '';
         };
       });
     };
