@@ -20,4 +20,8 @@ impl Spread {
             max,
         })
     }
+
+    pub fn is_stable(&self) -> bool {
+        self.min == self.max
+    }
 }

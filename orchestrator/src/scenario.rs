@@ -6,7 +6,7 @@ use std::{
     str::FromStr,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     error::Error,
@@ -89,14 +89,14 @@ impl FromStr for Scenario {
 
 /// A point of the measured run, in seconds on the proxy clock, so the trace
 /// can be split there.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Mark {
-    pub label: &'static str,
+    pub label: String,
     pub secs: f64,
 }
 
 /// One measured run, as written to `run-N.json`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Run {
     pub expected: Expected,
     /// From the client's first connection to the proxy to its first state
@@ -178,7 +178,7 @@ impl Cell<'_> {
         if self.scenario == Scenario::LiveIncoming {
             mitm.wait_quiet()?;
             marks.push(Mark {
-                label: "incoming-sent",
+                label: "incoming-sent".to_string(),
                 secs: mitm.elapsed_secs(),
             });
             self.chain.send_incoming(&server.bitcoind)?;
@@ -186,7 +186,7 @@ impl Cell<'_> {
                 s.tx_count == synced.state.tx_count + 1
             })?;
             marks.push(Mark {
-                label: "incoming-mined",
+                label: "incoming-mined".to_string(),
                 secs: mitm.elapsed_secs(),
             });
             server.mine(self.chain, 1)?;

@@ -3,6 +3,7 @@
 
 mod error;
 mod fixture;
+mod markdown;
 mod mitm;
 mod node;
 mod profile;
@@ -11,6 +12,7 @@ mod results;
 mod runner;
 mod scenario;
 mod stats;
+mod summary;
 mod wait;
 
 use std::{
@@ -24,7 +26,7 @@ use crate::{
     fixture::Keys,
     profile::Profile,
     report::Wire,
-    results::{MATRIX_FILE, Matrix, VERSIONS_FILE},
+    results::{MATRIX_FILE, Matrix, NA_FILE, NotApplicable, VERSIONS_FILE, run_file},
     runner::{RUNNERS, Runner, Track},
     scenario::{Cell, Scenario},
     stats::Spread,
@@ -35,6 +37,20 @@ const REV_VAR: &str = "ELECTRUM_BENCH_REV";
 const VERSIONS_VAR: &str = "ELECTRUM_BENCH_VERSIONS";
 const DEFAULT_REPEAT: usize = 5;
 const LOCAL: &str = "local";
+const DEFAULT_RESULTS: &str = "results";
+const DEFAULT_REPORT: &str = "REPORT.md";
+const SUMMARY_FILE: &str = "summary.csv";
+
+enum Command {
+    Bench(Args),
+    Report(ReportArgs),
+}
+
+struct ReportArgs {
+    results: PathBuf,
+    rev: Option<String>,
+    out: PathBuf,
+}
 
 struct Args {
     server: String,
@@ -52,9 +68,14 @@ fn usage() -> &'static str {
 USAGE:
     electrum-bench (--all | [--client <name>]... [--scenario <id>]... [--profile <name>]...)
                    [OPTIONS]
+    electrum-bench report [--results <dir>] [--rev <rev>] [--out <file>]
 
     Each of --client, --scenario and --profile can be repeated; one left out
     selects all of its kind. --all selects the whole matrix of the track.
+
+    `report` reads <results>/<rev>/ and writes the markdown report to <out>
+    (default: REPORT.md) and <results>/<rev>/summary.csv. <rev> defaults to
+    the flake revision of the bench.
 
 OPTIONS:
     --track <main|headers>   the set of clients compared (default: main)
@@ -71,6 +92,35 @@ PROFILES:    empty, small, medium, large
 "
 }
 
+fn parse_report_args(mut args: impl Iterator<Item = String>) -> Result<ReportArgs, Error> {
+    let mut report = ReportArgs {
+        results: PathBuf::from(DEFAULT_RESULTS),
+        rev: None,
+        out: PathBuf::from(DEFAULT_REPORT),
+    };
+    while let Some(arg) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| Error::Args(format!("{arg} requires a value")))
+        };
+        match arg.as_str() {
+            "--results" => report.results = PathBuf::from(value()?),
+            "--rev" => report.rev = Some(value()?),
+            "--out" => report.out = PathBuf::from(value()?),
+            other => return Err(Error::Args(format!("unknown argument: {other}"))),
+        }
+    }
+    Ok(report)
+}
+
+fn parse_command(args: Vec<String>) -> Result<Command, Error> {
+    let mut args = args.into_iter().peekable();
+    if args.next_if(|a| a == "report").is_some() {
+        return parse_report_args(args).map(Command::Report);
+    }
+    parse_args(args).map(Command::Bench)
+}
+
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
     let mut server = LOCAL.to_string();
     let mut track = Track::Main;
@@ -79,7 +129,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
     let mut profiles = Vec::new();
     let mut all = false;
     let mut repeat = DEFAULT_REPEAT;
-    let mut results = PathBuf::from("results");
+    let mut results = PathBuf::from(DEFAULT_RESULTS);
 
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -208,7 +258,7 @@ fn run_cell(
     for n in 1..=repeat {
         let dir = work.join(format!("run-{n}"));
         let (run, trace) = cell.run(&dir)?;
-        write_json(&out.join(format!("run-{n}.json")), &run)?;
+        write_json(&out.join(run_file(n)), &run)?;
         let trace_out = out.join(format!("run-{n}.jsonl"));
         fs::copy(&trace, &trace_out).map_err(Error::io(&trace))?;
         let wire = run.report.wire();
@@ -216,7 +266,7 @@ fn run_cell(
             eprintln!(
                 "WARNING: {} unattributed elements in {}",
                 wire.unattributed,
-                out.join(format!("run-{n}.json")).display()
+                out.join(run_file(n)).display()
             );
             attributed = false;
         }
@@ -229,16 +279,13 @@ fn run_cell(
     Ok(attributed)
 }
 
-/// A cell the client cannot run, as written to `na.json`.
-#[derive(serde::Serialize)]
-struct NotApplicable {
-    reason: &'static str,
-}
-
 /// Records a cell the client cannot run as N/A, with its reason.
 fn skip_cell(label: &str, reason: &'static str, out: &Path) -> Result<(), Error> {
     fs::create_dir_all(out).map_err(Error::io(out))?;
-    write_json(&out.join("na.json"), &NotApplicable { reason })?;
+    let na = NotApplicable {
+        reason: reason.to_string(),
+    };
+    write_json(&out.join(NA_FILE), &na)?;
     println!("{label}: N/A ({reason})");
     Ok(())
 }
@@ -316,13 +363,31 @@ fn run(args: Args) -> Result<bool, Error> {
     result
 }
 
+/// Writes the report and the summary of one revision's results.
+fn report(args: ReportArgs) -> Result<(), Error> {
+    let rev = match args.rev {
+        Some(rev) => rev,
+        None => std::env::var(REV_VAR).map_err(|_| Error::NoRev)?,
+    };
+    let results = results::read(&args.results, &rev)?;
+    let summary = results.dir.join(SUMMARY_FILE);
+    fs::write(&summary, summary::render(&results)).map_err(Error::io(&summary))?;
+    fs::write(&args.out, markdown::render(&results)).map_err(Error::io(&args.out))?;
+    println!("wrote {} and {}", args.out.display(), summary.display());
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         print!("{}", usage());
         return ExitCode::SUCCESS;
     }
-    match parse_args(args.into_iter()).and_then(run) {
+    let outcome = parse_command(args).and_then(|command| match command {
+        Command::Bench(args) => run(args),
+        Command::Report(args) => report(args).map(|()| true),
+    });
+    match outcome {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => {
             eprintln!("some runs had unattributed elements, see the warnings above");

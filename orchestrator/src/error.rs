@@ -35,6 +35,8 @@ pub enum Error {
     Bip32(#[from] bitcoin::bip32::Error),
     #[error("invalid mnemonic: {0}")]
     Mnemonic(#[from] bip39::Error),
+    #[error("unexpected results layout: {0}")]
+    Results(String),
     #[error("bwk-mitm printed no listening address, got {0:?}")]
     MitmAddr(String),
     #[error("{runner} printed an invalid state line {line:?}: {source}")]
