@@ -220,7 +220,7 @@ pub const RUNNERS: &[Runner] = &[
         keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
-        note: "verifyTransactions off. Account discovery adds get_history on receive 0 to 19 on creation. No sync-done signal: sync ms includes the runner's 2 s quiet window.",
+        note: "verifyTransactions off. Account discovery adds get_history on receive 0 to 19 on creation. No sync-done signal: the runner waits for 2 s without a change on screen before its first state, which sync ms, taken from the trace, leaves out.",
         caveat: None,
     },
     Runner {

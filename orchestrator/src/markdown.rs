@@ -643,8 +643,8 @@ fn render_live_idle(
     out.push_str(&format!(
         "What keeping a synced wallet open costs: the wallet is reopened, then kept open \
          while one empty block is mined every {} s. Bytes are up and down together, from \
-         the proxy's trace, starting at the client's done line: `reopen sync bytes` is \
-         everything before it and the responses to its requests. Fee and server information \
+         the proxy's trace, starting at the end of the client's sync: `reopen sync bytes` \
+         is everything up to it and the responses to its requests. Fee and server information \
          calls are left out; pings are counted, they run on timers and are idle traffic \
          wherever they fall. Any other element is a \
          block's when it falls in the {BLOCK_WINDOW_SECS} s from that block on, idle \
