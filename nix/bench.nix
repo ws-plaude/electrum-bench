@@ -1,5 +1,6 @@
 {
   lib,
+  stdenv,
   runCommand,
   makeWrapper,
   bitcoind,
@@ -8,6 +9,7 @@
   workspace,
   bench-electrum,
   bench-bdk,
+  bench-gdk,
   rev,
 }:
 # The orchestrator with every program it drives on its PATH, and the flake
@@ -16,13 +18,16 @@ runCommand "electrum-bench" { nativeBuildInputs = [ makeWrapper ]; } ''
   makeWrapper ${workspace}/bin/electrum-bench $out/bin/electrum-bench \
     --set ELECTRUM_BENCH_REV ${rev} \
     --prefix PATH : ${
-      lib.makeBinPath [
-        bitcoind
-        electrs
-        bwk-mitm
-        workspace
-        bench-electrum
-        bench-bdk
-      ]
+      lib.makeBinPath (
+        [
+          bitcoind
+          electrs
+          bwk-mitm
+          workspace
+          bench-electrum
+          bench-bdk
+        ]
+        ++ lib.optional (lib.meta.availableOn stdenv.hostPlatform bench-gdk) bench-gdk
+      )
     }
 ''

@@ -23,6 +23,7 @@
       workspace = pkgs: pkgs.callPackage ./nix/workspace.nix { };
       benchElectrum = pkgs: pkgs.callPackage ./nix/electrum.nix { };
       benchBdk = pkgs: pkgs.callPackage ./nix/bdk.nix { };
+      benchGdk = pkgs: pkgs.callPackage ./nix/gdk.nix { };
       bench =
         pkgs:
         pkgs.callPackage ./nix/bench.nix {
@@ -30,6 +31,7 @@
           workspace = workspace pkgs;
           bench-electrum = benchElectrum pkgs;
           bench-bdk = benchBdk pkgs;
+          bench-gdk = benchGdk pkgs;
           inherit rev;
         };
     in
