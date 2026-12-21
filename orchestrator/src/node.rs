@@ -20,6 +20,9 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const RPC_TIMEOUT: Duration = Duration::from_secs(60);
 const RPC_MAX_CONNECTIONS: u32 = 256;
 const ELECTRUM_READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// How often electrs polls bitcoind for new blocks and mempool txs, down
+/// from its default of 10 s, so an incoming tx shows up within a second.
+const ELECTRS_WAIT_SECS: u64 = 1;
 
 /// Picks `N` distinct ports the OS reports free right now. They are all
 /// held until the last one is picked, so the OS cannot hand one out twice.
@@ -295,6 +298,8 @@ fn electrs_command(dir: &Path, bitcoind: &Bitcoind, port: u16, monitoring_port: 
             format!("127.0.0.1:{port}"),
             "--monitoring-addr".to_string(),
             format!("127.0.0.1:{monitoring_port}"),
+            "--wait-duration-secs".to_string(),
+            ELECTRS_WAIT_SECS.to_string(),
             "--log-filters".to_string(),
             "INFO".to_string(),
         ]);
