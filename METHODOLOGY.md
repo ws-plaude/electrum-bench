@@ -348,9 +348,10 @@ the runner does.
 - The extrapolation assumes the 10 minutes repeat: a client whose behaviour
   changes after a while (BlueWallet's keepalive, Electrum's address extension
   on the first blocks) is over or under counted.
-- bdk's timer syncs see a new block every 60 s instead of every 600 s on
-  mainnet: the syncs right after a block, which read the new tip, are over
-  counted in its MB/h.
+- bdk fetches the tip and the last 8 headers on every timer sync, block or
+  not. What a block adds is the header notification it leaves unread, about
+  250 bytes, counted here 60 times an hour instead of 6: about 13 kB an hour
+  too many in its MB/h.
 - Server behaviour is electrs 0.12's: a server pushing more, or less, changes
   the numbers of every client.
 
