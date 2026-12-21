@@ -179,12 +179,18 @@ pub struct State {
     pub elapsed_ms: u64,
 }
 
+/// A state line and when the orchestrator read it.
+pub struct Reached {
+    pub state: State,
+    pub at: Instant,
+}
+
 /// A running client, see the module doc for its contract.
 pub struct Client {
     name: &'static str,
     child: Child,
     stdin: Option<ChildStdin>,
-    lines: mpsc::Receiver<String>,
+    lines: mpsc::Receiver<(Instant, String)>,
     log: PathBuf,
     pub states: Vec<State>,
 }
@@ -243,7 +249,7 @@ impl Runner {
         let (sender, lines) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if sender.send(line).is_err() {
+                if sender.send((Instant::now(), line)).is_err() {
                     return;
                 }
             }
@@ -265,12 +271,12 @@ impl Client {
         &mut self,
         what: &str,
         reached: impl Fn(&State) -> bool,
-    ) -> Result<State, Error> {
+    ) -> Result<Reached, Error> {
         let start = Instant::now();
         loop {
             let left = STATE_TIMEOUT.saturating_sub(start.elapsed());
-            let line = match self.lines.recv_timeout(left) {
-                Ok(line) => line,
+            let (at, line) = match self.lines.recv_timeout(left) {
+                Ok(received) => received,
                 Err(RecvTimeoutError::Timeout) => {
                     return Err(Error::Timeout {
                         what: format!("{} to reach {what}", self.name),
@@ -292,7 +298,7 @@ impl Client {
             })?;
             self.states.push(state);
             if reached(&state) {
-                return Ok(state);
+                return Ok(Reached { state, at });
             }
         }
     }

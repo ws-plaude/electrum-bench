@@ -9,6 +9,7 @@ mod profile;
 mod report;
 mod runner;
 mod scenario;
+mod stats;
 mod wait;
 
 use std::{
@@ -24,6 +25,7 @@ use crate::{
     report::Wire,
     runner::{RUNNERS, Runner, Track},
     scenario::{Cell, Scenario},
+    stats::Spread,
 };
 
 const REV_VAR: &str = "ELECTRUM_BENCH_REV";
@@ -144,22 +146,25 @@ fn drifts(wires: &[Wire]) -> bool {
     wires.iter().any(|w| key(w) != key(&wires[0]))
 }
 
+fn timing(values: &[u64]) -> String {
+    let s = Spread::of(values.iter().copied()).expect("a cell holds at least one run");
+    format!("{}ms ({}..{})", s.median, s.min, s.max)
+}
+
 /// Prints one line per cell, and every repeat when they drift.
-fn summarize(label: &str, wires: &[Wire], done_ms: &mut [u64]) {
-    done_ms.sort_unstable();
-    let median = done_ms[done_ms.len() / 2];
+fn summarize(label: &str, wires: &[Wire], sync_ms: &[u64], elapsed_ms: &[u64]) {
     let w = wires[0];
     let rtt_min = wires.iter().map(|w| w.round_trips).min().unwrap_or(0);
     let rtt_max = wires.iter().map(|w| w.round_trips).max().unwrap_or(0);
     let drift = if drifts(wires) { "  DRIFT" } else { "" };
     println!(
-        "{label}: up {} down {} calls {} rtt {rtt_min}..{rtt_max} conns {} done {median}ms ({}..{}){drift}",
+        "{label}: up {} down {} calls {} rtt {rtt_min}..{rtt_max} conns {} sync {} elapsed {}{drift}",
         w.bytes_up,
         w.bytes_down,
         w.calls,
         w.connections,
-        done_ms[0],
-        done_ms[done_ms.len() - 1],
+        timing(sync_ms),
+        timing(elapsed_ms),
     );
     if !drift.is_empty() {
         for (n, w) in wires.iter().enumerate() {
@@ -193,7 +198,8 @@ fn run_cell(
 ) -> Result<bool, Error> {
     fs::create_dir_all(out).map_err(Error::io(out))?;
     let mut wires = Vec::with_capacity(repeat);
-    let mut done_ms = Vec::with_capacity(repeat);
+    let mut sync_ms = Vec::with_capacity(repeat);
+    let mut elapsed_ms = Vec::with_capacity(repeat);
     let mut attributed = true;
     for n in 1..=repeat {
         let dir = work.join(format!("run-{n}"));
@@ -211,10 +217,11 @@ fn run_cell(
             attributed = false;
         }
         wires.push(wire);
-        done_ms.push(run.states.first().map_or(0, |s| s.elapsed_ms));
+        sync_ms.push(run.sync_ms);
+        elapsed_ms.push(run.states.first().map_or(0, |s| s.elapsed_ms));
         fs::remove_dir_all(&dir).map_err(Error::io(&dir))?;
     }
-    summarize(label, &wires, &mut done_ms);
+    summarize(label, &wires, &sync_ms, &elapsed_ms);
     Ok(attributed)
 }
 

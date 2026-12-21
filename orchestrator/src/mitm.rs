@@ -43,9 +43,10 @@ impl Mitm {
                 program: "bwk-mitm".to_string(),
                 source,
             })?;
-        let started = Instant::now();
         let stdout = child.stdout.take().expect("stdout is piped");
         let addr = listening_addr(stdout)?;
+        // The proxy starts its clock just before it prints this line.
+        let started = Instant::now();
         Ok(Self {
             child,
             addr,
@@ -61,6 +62,11 @@ impl Mitm {
     /// Seconds since the proxy started, on about the clock of its trace.
     pub fn elapsed_secs(&self) -> f64 {
         self.started.elapsed().as_secs_f64()
+    }
+
+    /// `at` in seconds on the clock of [`Mitm::elapsed_secs`].
+    pub fn secs_at(&self, at: Instant) -> f64 {
+        at.duration_since(self.started).as_secs_f64()
     }
 
     /// Waits until the proxy has moved no byte for [`QUIET`]. Read from the

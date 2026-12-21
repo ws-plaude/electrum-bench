@@ -99,6 +99,10 @@ pub struct Mark {
 #[derive(Debug, Serialize)]
 pub struct Run {
     pub expected: Expected,
+    /// From the client's first connection to the proxy to its first state
+    /// line, on the orchestrator's clock: the same span for every client,
+    /// whatever its runner counts in `elapsed_ms`.
+    pub sync_ms: u64,
     pub states: Vec<State>,
     pub marks: Vec<Mark>,
     pub report: Snapshot,
@@ -169,6 +173,7 @@ impl Cell<'_> {
             measured.join("client.log"),
         )?;
         let synced = client.wait_state("the expected balance", |s| s.balance == balance)?;
+        let synced_secs = mitm.secs_at(synced.at);
         let mut marks = Vec::new();
         if self.scenario == Scenario::LiveIncoming {
             mitm.wait_quiet()?;
@@ -178,7 +183,7 @@ impl Cell<'_> {
             });
             self.chain.send_incoming(&server.bitcoind)?;
             client.wait_state("the incoming tx in its mempool", |s| {
-                s.tx_count == synced.tx_count + 1
+                s.tx_count == synced.state.tx_count + 1
             })?;
             marks.push(Mark {
                 label: "incoming-mined",
@@ -194,11 +199,27 @@ impl Cell<'_> {
         let states = client.stop()?;
         let run = Run {
             expected: self.chain.expected,
+            sync_ms: self.sync_ms(&report, synced_secs)?,
             states,
             marks,
             report,
         };
         Ok((run, measured.join("trace.jsonl")))
+    }
+
+    /// Milliseconds from the first connection the proxy accepted to
+    /// `synced_secs`.
+    fn sync_ms(&self, report: &Snapshot, synced_secs: f64) -> Result<u64, Error> {
+        let first_open = report
+            .connections
+            .iter()
+            .map(|c| c.opened_at)
+            .min_by(f64::total_cmp)
+            .filter(|opened| *opened <= synced_secs)
+            .ok_or_else(|| Error::SyncedOffline {
+                runner: self.runner.name.to_string(),
+            })?;
+        Ok(((synced_secs - first_open) * 1000.0).round() as u64)
     }
 
     /// Syncs the client once through a proxy whose report is dropped, and
