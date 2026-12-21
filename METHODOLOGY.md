@@ -284,16 +284,20 @@ times the next one, a second chart leaves it out, so the others can be read.
 What each client does while open, from its source at the pinned version and
 from the traces:
 
-| client | while open | per empty block |
-| --- | --- | --- |
-| bwk | `server.ping` every 60 s (`PING_INTERVAL` in `electrum/src/client/mod.rs` of bwk) | nothing: with the header scanner off it does not subscribe headers, and an empty block changes no script hash status |
-| bwk-headers | the same ping on each of its 3 connections | the header notification of its header follower, which carries the header |
-| electrum | `server.ping` after a random delay of 0 to 300 s, sometimes followed by more (`Interface.ping`, `_maybe_send_noise` in `interface.py`); 6 `estimatefee` and a `mempool.get_fee_histogram` every 60 s (`request_fee_estimates`), each padded to 1 KB up | the header notification. The first blocks also subscribe new addresses (5 on `small` at the 2nd block, 24 on `large` at the 1st and 2nd): the fixture's last txs reach 3 confirmations and Electrum extends its addresses past them (`address_is_old`) |
-| bdk | none of its own: the runner syncs the revealed spks every 30 s, see below the table | nothing: the next timer sync reads the new tip |
-| gdk | `blockchain.headers.subscribe` every 2 s, as a request | the header notification |
-| sparrow | `server.ping`, 8 `estimatefee` and a `mempool.get_fee_histogram` every 60 s | the header notification |
-| bluewallet | `server.ping` from rn-electrum-client's keepalive, then nothing, see below | the header notification, which the app does not read |
-| nunchuk | `server.ping` every 5 s (`interval_` in `src/backend/electrum/client.cpp`) | the header notification |
+| client | while open | per empty block | follows the tip |
+| --- | --- | --- | --- |
+| bwk | `server.ping` every 60 s (`PING_INTERVAL` in `electrum/src/client/mod.rs` of bwk) | nothing: with the header scanner off it does not subscribe headers, and an empty block changes no script hash status | no: a payment still shows through its script hash subscriptions |
+| bwk-headers | the same ping on each of its 3 connections | the header notification of its header follower, which carries the header | yes: the `blockchain.headers.subscribe` of its header follower |
+| electrum | `server.ping` after a random delay of 0 to 300 s, sometimes followed by more (`Interface.ping`, `_maybe_send_noise` in `interface.py`); 6 `estimatefee` and a `mempool.get_fee_histogram` every 60 s (`request_fee_estimates`), each padded to 1 KB up | the header notification. The first blocks also subscribe new addresses (5 on `small` at the 2nd block, 24 on `large` at the 1st and 2nd): the fixture's last txs reach 3 confirmations and Electrum extends its addresses past them (`address_is_old`) | yes: `blockchain.headers.subscribe` once connected |
+| bdk | none of its own: the runner syncs the revealed spks every 30 s, see below the table | the header notification, unread; the next timer sync reads the new tip | on each timer sync: `blockchain.headers.subscribe` as a request and `blockchain.block.headers` for the last 8 blocks (`fetch_tip_and_latest_blocks` in `src/bdk_electrum_client.rs` of bdk_electrum 0.24.1). The request also subscribes the connection: the notifications wait unread in `electrum_client`'s queue |
+| gdk | `blockchain.headers.subscribe` every 2 s, as a request | the header notification | yes: polls `blockchain.headers.subscribe` every 2 s, and gets the notifications too |
+| sparrow | `server.ping`, 8 `estimatefee` and a `mempool.get_fee_histogram` every 60 s | the header notification | yes: `blockchain.headers.subscribe` once connected |
+| bluewallet | `server.ping` from rn-electrum-client's keepalive, then nothing, see below | the header notification, which the app does not read | no: it subscribes, the server pushes a notification per block, and the app never reads it |
+| nunchuk | `server.ping` every 5 s (`interval_` in `src/backend/electrum/client.cpp`) | the header notification | yes: `blockchain.headers.subscribe` once connected |
+
+bwk with its header scanner off and BlueWallet do not follow the tip while
+open: they pay no header per block, which the others do. `bwk-headers` is the
+bwk that follows it, and the one to compare with them on this.
 
 **bdk** has no behaviour of its own once synced: `bdk_electrum` syncs when
 the app calls it. The wallets built on it poll on a timer, so the runner does
