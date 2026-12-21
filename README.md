@@ -52,14 +52,16 @@ how they are measured in [METHODOLOGY.md](METHODOLOGY.md).
 - Nix with flakes (`experimental-features = nix-command flakes`).
 - x86_64-linux: GDK ships its Python wheel for that platform only. Elsewhere
   the bench builds without `bench-gdk`, and the `gdk` cells fail.
-- Linux in any case: the orchestrator reads the proxy's `/proc/<pid>/io`.
 - The first build fetches the pinned sources and builds libnunchuk from
   source, which takes a while.
 
 ## Reproduce
 
 ```sh
-# the main track, every client, scenario and profile, 5 repeats per cell
+# both tracks, every client, scenario and profile, live-idle included
+nix run .#bench -- --track main --track headers --all
+
+# the main track only
 nix run .#bench -- --all
 
 # the headers track: bwk with its header scanner against Electrum
@@ -68,17 +70,15 @@ nix run .#bench -- --track headers --all
 # one cell, or any subset: each of --client, --scenario and --profile can be repeated
 nix run .#bench -- --client bwk --scenario restart-idle --profile medium
 
-# the wallet kept open 10 minutes, every client of both tracks, once per cell
-nix run .#bench -- --scenario live-idle --repeat 1
-nix run .#bench -- --track headers --scenario live-idle --repeat 1
-
 # REPORT.md and results/<rev>/summary.csv from the results of this revision
 nix run .#bench -- report
 ```
 
-`nix run .#bench -- --help` lists every option. `--repeat <n>` changes the
-number of runs per cell, `--results <dir>` where they go, `--idle-secs <n>`
-how long `live-idle` keeps the wallet open.
+`nix run .#bench -- --help` lists every option. `--jobs <n>` sets how many
+runs go at once (half the CPUs by default), `--repeat <n>` the runs of a cell
+whose first run is under 10 s (3 by default, a longer one runs once),
+`--results <dir>` where they go, `--idle-secs <n>` how long `live-idle` keeps
+the wallet open.
 
 `nix develop` gives a shell with bitcoind, electrs, bwk-mitm, the Electrum
 runner and a Rust toolchain, for working on the orchestrator.
@@ -95,9 +95,10 @@ results/<rev>/
   summary.csv        one row per run, written by `report`
   charts/            the live-idle charts, written by `report`
   <track>/<server>/
-    matrix.json      run date and repeats
+    matrix.json      run date and the most runs per cell
     <client>/<scenario>/<profile>/
-      run-N.json     bwk-mitm's report and the client's state lines, per repeat
+      run-N.json     bwk-mitm's report, the counted numbers and the client's
+                     state lines, per repeat
       run-N.jsonl    bwk-mitm's trace, per repeat (not committed)
       na.json        instead of runs, when the client cannot run the scenario
 ```

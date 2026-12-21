@@ -85,32 +85,67 @@ measures what each client does there, see
 
 ### One run
 
-Every repeat of every cell starts from scratch: a fresh copy of the profile's
-chain, a fresh bitcoind and electrs on it, a fresh client datadir and a fresh
-`bwk-mitm` between the client and electrs. The proxy writes its JSON report
-and its trace; the report is kept as `run-N.json` together with the client's
-state lines, the trace (`run-N.jsonl`, not committed) holds every element in
-order. Each cell runs 5 times by default.
+Every run of every cell starts from a fresh copy: of the profile's chain and
+its electrs index, built once per profile, of a fresh bitcoind and electrs on
+them, and a fresh `bwk-mitm` between the client and electrs. A scenario that
+reopens the wallet starts from a copy of that client's datadir, synced once
+per client and profile through a proxy whose numbers are dropped; a fresh
+scenario starts from an empty datadir. The proxy writes its JSON report and
+its trace; the report is kept as `run-N.json` together with the client's
+state lines and the counted numbers, the trace (`run-N.jsonl`, not committed)
+holds every element in order.
 
-### Done and quiescence
+Runs go on a pool of `--jobs` workers (half the CPUs by default), each with
+its own directories and the ports the OS gives it; `live-idle` runs all its
+cells at once next to the pool. Every cell runs once. A cell whose first run
+took under 10 s runs `--repeat` times in all (3 by default), a longer one
+stays at one run: its numbers hold still across repeats, and its time is
+mostly the client's own. The `runs` column of each table gives the count. A
+cell in both tracks runs once and is written to each.
 
-Each runner prints one JSON line once its wallet holds the expected confirmed
-balance (see `orchestrator/src/runner.rs` for the contract), then stays
-connected. The orchestrator then waits until the proxy has moved no byte for
-3 s, read from its `/proc/<pid>/io` counters, then stops the proxy and closes
-the client. So:
+The datadir copy is the same wallet as the original for every client here.
+Sparrow keeps the absolute path of its recent wallet in its config: the
+runner points it at the datadir it runs on before every start. Electrum keeps
+the path of its last wallet as `current_wallet`, which the daemon never reads:
+the runner loads the wallet by its path.
 
-- requests a client sends right after its done line are counted;
-- a keepalive ping or a push that comes after 3 s of silence is not.
+### End of a sync
 
-`live-incoming` also waits for 3 s of silence before sending the incoming tx,
-then for the mempool line, then mines and waits for the confirmed line. Both
-waits end as described in [Missed payments](#missed-payments) when the line
-does not come.
+A runner prints a JSON state line, confirmed balance and tx count, on every
+change of its settled state, and never decides that the sync is done (see
+`orchestrator/src/runner.rs` for the contract). The orchestrator decides,
+from the proxy's trace, which it follows while the proxy runs:
+
+- **sync traffic** is every element of `blockchain.scripthash.*`,
+  `blockchain.transaction.get`, `blockchain.transaction.get_merkle`,
+  `blockchain.block.header`, `blockchain.block.headers` and `server.version`,
+  and the first `blockchain.headers.subscribe` request of each connection with
+  its reply. Header notifications, later `headers.subscribe` requests (GDK
+  polls it), pings, fee and server requests are not.
+- **quiet**: no sync element for 3 s. 3 s is above the longest pause any
+  client makes inside a sync once it has printed a state: Electrum holds its
+  requests up to 1 s, Sparrow 1.1 s at most in the traces.
+- The sync **ends** once the client has printed a state, its sync traffic is
+  quiet, and either its last state holds what the scenario expects or no
+  state line came for 3 s either. A client still printing is not cut short of
+  its final state. The end of the sync is its last sync element before the
+  quiet.
+
+The expected balance only tells whether the sync was right, never when it
+ended: a run whose final state does not hold it fails the cell, except a
+payment the scenario sends, see [Missed payments](#missed-payments).
+
+`live-incoming` sends the incoming tx once the sync has ended, waits for the
+mempool state, mines, waits for the confirmed state, then for the sync
+traffic to be quiet. Both waits end as described in
+[Missed payments](#missed-payments) when the state does not come. Every other
+scenario stops the proxy and closes the client at the end of the sync, so
+what a client sends after 3 s of quiet, a ping or a push, is not counted.
 
 ### Calls, bytes and round-trips
 
-The numbers come from `bwk-mitm`, see its README at the pinned bwk revision.
+The numbers come from `bwk-mitm`, see its README at the pinned bwk revision,
+and its trace.
 
 - **calls**: JSON-RPC elements the client sends. A batch of 42 requests is 42
   calls.
@@ -122,33 +157,54 @@ The numbers come from `bwk-mitm`, see its README at the pinned bwk revision.
 - **round-trips**: per connection, a request sent after at least one element
   came down (or the first one) starts a new round-trip. It is the number of
   request bursts, not of TCP writes.
-- **connections**: TCP connections the client opened to the proxy.
+- **connections**: TCP connections the client opened to the proxy that carry
+  a counted element.
+
+### Calls left out
+
+Calls that are not part of scanning a wallet are left out of every number,
+calls, bytes up and down, round-trips and connections:
+
+- `blockchain.estimatefee`, `blockchain.relayfee`, `mempool.get_fee_histogram`
+- `server.banner`, `server.donation_address`, `server.features`,
+  `server.peers.subscribe`
+- `server.ping`, except in `live-idle`
+
+`server.version` stays counted: it opens every connection of every client. `live-idle` keeps the
+pings: keeping a connection open is what it measures, and a ping is what
+that costs on an idle connection. Its fee and server requests are left out
+there too.
+
+The numbers are recomputed from the report and the trace (`Wire::count` in
+`report.rs`): the methods kept, their bytes and calls, plus the unattributed
+bucket, which is 0 in every committed run. A round-trip is kept when it holds
+at least one kept request; one made only of left-out calls is dropped. A
+connection is kept when it carries a kept element: GDK's connections for
+its login fees and its single ping are dropped. The framing of a connection,
+in each direction, is split in proportion to its kept elements out of all of
+them.
+
+Electrum pads each write to at least 1024 bytes. A padded write that holds a
+left-out call is left out with it; one that holds a kept call counts its
+padding in the bytes up of that call.
 
 ### Timing
 
 Two times per run, in ms:
 
-- **sync** is measured by the orchestrator, the same way for every client:
-  from the moment the proxy accepted the client's first connection to the
-  moment the orchestrator read the client's done line. It leaves out what a
-  client does before it connects (process, JVM or daemon start, opening its
-  datadir) and includes how long the runner takes to notice the sync is done.
-- **runner** is the `elapsed_ms` the runner itself prints. Each runner counts
-  from a different point, see the client sections. Kept as a second column, it
-  is not comparable across clients.
+- **sync** is measured by the orchestrator from the trace, the same way for
+  every client: from the first byte the client sends to the end of its sync,
+  as defined in [End of a sync](#end-of-a-sync), every wait in between
+  included. It leaves out what a client does before it connects (process,
+  JVM or daemon start, opening its datadir), and it does not depend on when
+  the runner prints.
+- **runner** is the `elapsed_ms` of the first state line the runner prints.
+  Each runner counts from a different point, see the client sections. Kept as
+  a second column, it is not comparable across clients.
 
-Times are the median of the repeats, with `(min..max)`. They come from one
-machine and are only meant to compare clients on the same run.
-
-The committed run under `results/` ran 36 bench processes, one per track,
-client and profile, 12 at a time on a 20-core machine. Times were measured
-under that load; bytes and calls do not depend on it. Each cell has 3 runs,
-except nunchuk on `large`: 1 run, since its first sync alone takes close to a
-minute under load. The `runs` column of each table gives the count. bwk and
-bwk-headers were then rerun at their new pin, 12 processes at a time (one per
-track and profile, and one per track and `live-idle` profile); the other
-clients' results are kept from that run. bwk-headers was then run on the main
-track, and bdk's `live-idle` cells again with its timer poll.
+Times are the median of the runs, with `(min..max)`. They come from one
+machine, with `--jobs` runs at once, and are only meant to compare clients
+on the same run.
 
 ### Missed payments
 
@@ -158,18 +214,17 @@ is kept, with its traffic, as `missed`, along with the last state the client
 reported. The report has a `payment` column for these scenarios, `seen` or
 `missed`.
 
-The orchestrator waits for the state line holding the payment. It takes the
-payment as missed once the proxy has moved no byte for 35 s since the wait
-started or since the client's last state line, or after 60 s in any case.
-35 s is above the longest wait between two syncs of any client here (bdk's
-32 s under `--watch`), so a client still polling is not cut short. A missed
-run then ends like any other: 3 s of silence, then the proxy and the client
-are stopped. `sync` has no value for a missed run, as there is no state line
-to time.
+In `restart-newtx` and `restart-gap` the payment is in a block before the
+client starts: the sync ends as for any other scenario, and the payment is
+missed when its final state does not hold it. In `live-incoming` the
+orchestrator waits for the state holding the payment, and takes it as missed
+once no sync element came for 35 s since the wait started or since the
+client's last state line, or after 60 s in any case. 35 s is above the
+longest wait between two syncs of any client here (bdk's 32 s under
+`--watch`), so a client still polling is not cut short.
 
-Runners whose sync is one call with one final state (bdk, bluewallet) print
-that state whatever its balance; the others print a state only once it holds
-the balance they were told to expect.
+Every runner prints its states whatever their balance: the orchestrator tells
+a missed payment from a match.
 
 ## Apples to apples
 
@@ -197,6 +252,23 @@ Clients that read the block time of a confirmed tx fetch a header for it even
 with validation off: bwk, gdk, sparrow and nunchuk count `blockchain.block.header`
 calls in the main track.
 
+## Server batch limits
+
+bwk sends `server.version` first on each connection and splits its batches
+only for the server implementations that cap them, by the version string
+they answer:
+
+| server | limit | source |
+| --- | --- | --- |
+| Blockstream electrs-esplora | 20 requests per array | `Blockstream/electrs` new-index `251e99db`, `src/electrum/response.rs:10` |
+| mempool electrs | 150 requests per array | `mempool/electrs` `b65a0308`, `src/electrum/server.rs:43` |
+| Fulcrum | 345 requests in flight per IP | Fulcrum v2.1.4, `src/Options.h:295`, `src/Servers.cpp:3469-3496` |
+| romanz electrs | none | electrs v0.12.1, `src/electrum.rs:537-546` |
+
+The server here is romanz electrs, so bwk sends each batch whole in this
+bench. Against a capped server the same scan takes more round-trips, the same
+calls and about the same bytes.
+
 ## live-idle
 
 What a synced wallet costs while it stays open, per client.
@@ -204,9 +276,10 @@ What a synced wallet costs while it stays open, per client.
 ### What runs
 
 The wallet is synced once and closed, as in the restart scenarios, then
-reopened behind a fresh proxy. Once the client prints its done line, the
-orchestrator keeps it open for 600 s of real time (`--idle-secs` changes it),
-and mines one empty block every 60 s from the done line on: blocks at 1 to 9
+reopened behind a fresh proxy. From the end of its sync (see
+[End of a sync](#end-of-a-sync)), the orchestrator keeps it open for 600 s of
+real time (`--idle-secs` changes it), and mines one empty block every 60 s
+from there on: blocks at 1 to 9
 minutes, holding only their coinbase, paid to the funder. No payment. Then the
 proxy is stopped and the client closed, with no wait for quiet: a client that
 polls never goes quiet.
@@ -215,19 +288,21 @@ Pings and polls run on the clients' own timers, so the duration cannot be
 compressed. The scenario runs on `small` and `large` only. Its cells run in
 parallel, each in a thread of its own with its own bitcoind, electrs, proxy
 and client on ports the OS picks, next to the rest of the matrix: a full pass
-takes about 10 minutes plus the setup. The committed run has 1 run per cell.
+takes about 10 minutes plus the setup. Each cell has 1 run.
 
 ### What is recorded
 
 From the proxy's trace, which gives the time, direction, method and bytes of
 every element (`idle.rs`):
 
-- **reopen sync bytes**: every element before the done line, plus the
-  responses to requests sent before it. The proxy's clock and the
-  orchestrator's are a few ms apart, so the last responses of the sync can
-  land just after the done line.
+- **reopen sync bytes**: every element up to the end of the sync, plus the
+  responses to requests sent before it.
 - **open bytes**, up and down: every other element, in one-second buckets
-  from the done line to the end of the 600 s. Elements after it are left out.
+  from the end of the sync to the end of the 600 s. Elements after it are
+  left out.
+
+Fee and server requests are left out, pings are kept, see
+[Calls left out](#calls-left-out).
 
 The trace holds the bytes of each element, not the framing between them, so
 the open bytes leave out the framing. The totals table of the scenario counts
@@ -238,11 +313,10 @@ the whole run on the wire, the 10 minutes open included.
 For a client that follows the chain on its own, each element open is idle
 traffic or a block's:
 
-- Pings and fee requests (`server.ping`, `blockchain.estimatefee`,
-  `blockchain.relayfee`, `mempool.get_fee_histogram`) are idle wherever they
-  fall. Every client here sends them on a timer, never because of a block.
-  Several timers run every 60 s, the pace of the blocks, and would otherwise
-  land in a block's window or not depending on when the client connected.
+- Pings (`server.ping`) are idle wherever they fall. Every client here sends
+  them on a timer, never because of a block. Several timers run every 60 s,
+  the pace of the blocks, and would otherwise land in a block's window or not
+  depending on when the client connected.
 - Any other element is the block's when it falls in the block's window: the
   40 s from the second the block is mined in. Every such client reacts within
   2 s; the subtraction below keeps the rest of the window from counting idle
@@ -258,7 +332,7 @@ scaled from the 600 s to an hour.
 
 From these:
 
-- **idle bytes/h**: the pings and fee requests over the whole time open, per
+- **idle bytes/h**: the pings over the whole time open, per
   second, plus the other idle elements over the seconds outside every window,
   per second, times 3600.
 - **bytes per block**: the other elements in the windows, less the rate of the
@@ -288,10 +362,10 @@ from the traces:
 | --- | --- | --- | --- |
 | bwk | `server.ping` every 60 s (`PING_INTERVAL` in `electrum/src/client/mod.rs` of bwk) | nothing: with the header scanner off it does not subscribe headers, and an empty block changes no script hash status | no: a payment still shows through its script hash subscriptions |
 | bwk-headers | the same ping on each of its 3 connections | the header notification of its header follower, which carries the header | yes: the `blockchain.headers.subscribe` of its header follower |
-| electrum | `server.ping` after a random delay of 0 to 300 s, sometimes followed by more (`Interface.ping`, `_maybe_send_noise` in `interface.py`); 6 `estimatefee` and a `mempool.get_fee_histogram` every 60 s (`request_fee_estimates`), each padded to 1 KB up | the header notification. The first blocks also subscribe new addresses (5 on `small` at the 2nd block, 24 on `large` at the 1st and 2nd): the fixture's last txs reach 3 confirmations and Electrum extends its addresses past them (`address_is_old`) | yes: `blockchain.headers.subscribe` once connected |
+| electrum | `server.ping` after a random delay of 0 to 300 s, sometimes followed by more (`Interface.ping`, `_maybe_send_noise` in `interface.py`); 6 `estimatefee` and a `mempool.get_fee_histogram` every 60 s (`request_fee_estimates`), each padded to 1 KB up, left out | the header notification. The first blocks also subscribe new addresses (5 on `small` at the 2nd block, 24 on `large` at the 1st and 2nd): the fixture's last txs reach 3 confirmations and Electrum extends its addresses past them (`address_is_old`) | yes: `blockchain.headers.subscribe` once connected |
 | bdk | none of its own: the runner syncs the revealed spks every 30 s, see below the table | the header notification, unread; the next timer sync reads the new tip | on each timer sync: `blockchain.headers.subscribe` as a request and `blockchain.block.headers` for the last 8 blocks (`fetch_tip_and_latest_blocks` in `src/bdk_electrum_client.rs` of bdk_electrum 0.24.1). The request also subscribes the connection: the notifications wait unread in `electrum_client`'s queue |
 | gdk | `blockchain.headers.subscribe` every 2 s, as a request | the header notification | yes: polls `blockchain.headers.subscribe` every 2 s, and gets the notifications too |
-| sparrow | `server.ping`, 8 `estimatefee` and a `mempool.get_fee_histogram` every 60 s | the header notification | yes: `blockchain.headers.subscribe` once connected |
+| sparrow | `server.ping`, 8 `estimatefee` and a `mempool.get_fee_histogram` every 60 s, the fee requests left out | the header notification | yes: `blockchain.headers.subscribe` once connected |
 | bluewallet | `server.ping` from rn-electrum-client's keepalive, then nothing, see below | the header notification, which the app does not read | no: it subscribes, the server pushes a notification per block, and the app never reads it |
 | nunchuk | `server.ping` every 5 s (`interval_` in `src/backend/electrum/client.cpp`) | the header notification | yes: `blockchain.headers.subscribe` once connected |
 
@@ -373,8 +447,8 @@ comes from the same revision.
 `bench-bwk` (`bench-bwk/src/main.rs`) opens a `bwk::Account` on the multipath
 descriptor with SQLite persistence, look-ahead 20: 20 addresses past the last
 used one on each keychain, indexes 0 to 19 on a keychain with none used, so 40
-script hashes on an empty wallet. Done is the first state, after the first scan
-response, with the expected confirmed balance.
+script hashes on an empty wallet. It prints a state on every change of the
+account's confirmed balance and tx count.
 
 - Header scanner off: no header chain, no merkle proof. The scanner fetches the
   header of each reported confirmation height, for the block time.
@@ -388,7 +462,7 @@ response, with the expected confirmed balance.
 The same runner with `--header-scanner`, in both tracks. The account then
 runs bwk's `HeaderFollower` and `Reconciler`: a header chain synced and
 validated over two more connections, and a merkle proof per confirmed tx.
-Done waits until no confirmed tx is left unverified. 3 connections per run.
+3 connections per run.
 
 ### electrum
 
@@ -397,7 +471,8 @@ daemon from nixpkgs. A fresh wallet is set up offline: `setconfig oneserver
 true`, `setconfig auto_connect false`, `restore <vpub>`. Then the runner starts
 `electrum --regtest daemon --server <proxy>:t --oneserver`, loads the wallet
 over the daemon's RPC, and polls `is_synchronized` and `getbalance` with a
-backoff of 5 to 200 ms. Restart is a new daemon on the same datadir.
+backoff of 5 to 200 ms, and prints a state on every change once the wallet is
+synchronized. Restart is a new daemon on the same datadir.
 
 - Always syncs the header chain and checks a merkle proof per tx, in both
   tracks: no setting turns it off.
@@ -411,8 +486,9 @@ backoff of 5 to 200 ms. Restart is a new daemon on the same datadir.
 - On connect it also asks for fees and server data: `estimatefee` 6 times,
   `relayfee`, `mempool.get_fee_histogram`, `server.banner`,
   `server.donation_address`, `server.peers.subscribe`, `server.features`.
+  They are left out, see [Calls left out](#calls-left-out).
 - It sends `server.ping` after a random delay (`Interface.ping` in
-  `interface.py`): a ping that falls inside the run makes calls drift.
+  `interface.py`), left out outside `live-idle`.
 - **Takes a shortcut right after activity.** It extends its gap only past
   addresses whose history has at least 3 confirmations (`synchronize_sequence`
   in `wallet.py`, `address_is_old` with `req_conf=3` in
@@ -434,8 +510,8 @@ backoff of 5 to 200 ms. Restart is a new daemon on the same datadir.
 rusqlite cannot share a lock with bwk's) follows the `electrum` example of
 bdk_wallet: `next_unused_address` then persist, `populate_tx_cache` with the
 txs it holds, `full_scan` with stop gap 20 and batch size 5 on a fresh wallet,
-`sync` of the revealed spks on a reopened one, then apply and persist. Done is
-the call returning with the expected balance. Plain TCP, no TLS feature.
+`sync` of the revealed spks on a reopened one, then apply and persist, and
+prints the state. Plain TCP, no TLS feature.
 
 - **Takes a shortcut that misses payments.** On a reopened wallet `sync`
   only looks at the spks bdk itself revealed, and never at the gap past them.
@@ -457,10 +533,10 @@ the call returning with the expected balance. Plain TCP, no TLS feature.
   from the wallet (`populate_anchor_cache`), so a reopened wallet requests
   every proof again. The tx cache is filled, so tx bodies are not fetched
   again.
-- It reports the state after its sync whatever the balance: the sync is one
-  call, with no later state to wait for.
 - No mempool signal: under `--watch` it syncs again after a delay doubling from
-  1 s to 32 s, back to 1 s on a change or a new block. `live-incoming` traffic
+  4 s to 32 s, back to 4 s on a change or a new block. 4 s is above the 3 s
+  quiet of [End of a sync](#end-of-a-sync), so a sync of the watch is never
+  read as part of the one before it. `live-incoming` traffic
   depends on where the incoming tx falls in that schedule.
 - In `live-idle`, `--sync-every 30` instead: a sync of the revealed spks
   every 30 s, see [bdk poll interval](#bdk-poll-interval).
@@ -470,14 +546,15 @@ the call returning with the expected balance. Plain TCP, no TLS feature.
 
 `bench-gdk` (`runners/gdk/bench_gdk.py`) logs into a watch-only singlesig
 session of GDK's `electrum-localtest` network with the two descriptors,
-`spv_enabled: false`, `gap_limit: 20`, TLS and Tor off. Done is the first
-subaccount `synced` notification after which `get_balance` with 1
-confirmation matches. GDK keeps its cache in the datadir.
+`spv_enabled: false`, `gap_limit: 20`, TLS and Tor off. It prints a state,
+`get_balance` with 1 confirmation and the tx count, on every subaccount
+`synced` notification that changes it. GDK keeps its cache in the datadir.
 
 - Scans 20 addresses past the last used one, in batches of 20, so 40
   subscriptions per keychain on an empty wallet.
 - 3 connections per run: one for the wallet, one for 24 `estimatefee` and a
-  `relayfee` at login, one for a single `server.ping`.
+  `relayfee` at login, one for a single `server.ping`. The last two carry
+  only left-out calls and are not counted.
 - Polls `headers.subscribe` every 2 s and handles script hash pushes on those
   ticks, so `live-incoming` can differ by a poll between repeats.
 - Runner elapsed counts from runner start, `gdk.init` included.
@@ -498,9 +575,9 @@ an xpub would make Sparrow probe several script types.
 - On creation, account discovery requests `get_history` for receive 0 to 19
   before the wallet subscribes. It is part of the numbers.
 - Sparrow has no sync-done signal: the runner reads the Balance, Mempool and
-  Transactions labels from the screen, and takes the sync as done once they
-  and Sparrow's log have not changed for 2 s. The done line is printed after
-  those 2 s, so **sync** includes them.
+  Transactions labels from the screen, prints its first state once they and
+  Sparrow's log have not changed for 2 s, then one on every change. **sync**
+  comes from the trace and does not include those 2 s.
 - With `includeMempoolOutputs` the Balance label includes the mempool, the
   runner reports Balance minus Mempool as the confirmed balance.
 - Runner elapsed counts from script start to the last change before the 2 s
@@ -531,7 +608,6 @@ saves the wallet to the datadir; a restart loads it from there.
 - The node_modules are built without native modules (node-gyp outputs are
   removed to keep the build reproducible), so secp256k1 runs its pure JS
   fallback: CPU only, no effect on the traffic.
-- It reports the state after its refresh whatever the balance, as bdk does.
 - `BlueElectrum` batches concurrent requests by timing, so round-trips can
   differ between repeats with the same calls and bytes.
 - Runner elapsed counts from after jest starts and the wallet is opened, the
@@ -544,7 +620,7 @@ saves the wallet to the datadir; a restart loads it from there.
 source with `nix/nunchuk.patch`. It opens a regtest `Nunchuk` with one
 Electrum server (the proxy) and no proxy, creates the wallet from the
 descriptor when it is new, and reads coins and history on every transaction
-event. Done is the first state with the expected confirmed balance.
+event, printing a state on every change.
 
 `nix/nunchuk.patch` changes three things, none of which changes which requests
 are sent or their order:
@@ -586,11 +662,13 @@ bitcoind and electrs come from the pinned nixpkgs, see `versions.json`. The
 orchestrator starts them itself:
 
 - electrs 0.12 panics when a request arrives before its first index sync, so
-  each run builds the index with `electrs --sync-once` first.
+  each profile's index is built once with `electrs --sync-once`, and every
+  run serves a copy of it.
 - bitcoind runs with `-rest=1 -rpcmaxconnections=256`: electrs opens more
   connections than the default 16.
-- electrs polls bitcoind's mempool every 10 s, so an incoming mempool tx shows
-  up a few seconds late. That moves times, not bytes.
+- electrs polls bitcoind every second (`--wait-duration-secs 1`, 10 s by
+  default), so an incoming tx shows up within a second. That moves times, not
+  bytes.
 
 ## Known drift sources
 
@@ -598,8 +676,8 @@ Bytes and calls should be the same on every repeat, and so should whether the
 payment was seen. When they are not, the report shows `min..max` and DRIFT.
 Known causes:
 
-- **electrum**: `server.ping` at a random time; a run that catches one has 1
-  more call. In `live-idle`, its idle rate moves with them.
+- **electrum**, `live-idle`: `server.ping` at a random time, its idle rate
+  moves with them.
 - **bdk**, `live-incoming`: the number of syncs depends on where the incoming
   tx and the block fall in its backoff.
 - **gdk**, `live-incoming`: one `headers.subscribe` poll more or less.
