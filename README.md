@@ -10,21 +10,32 @@ BlueWallet. Liana is left out, it syncs through bdk_electrum.
 
 ## Where bwk stands
 
-On the main track (no header or proof validation where a client can turn it
-off), bwk has the lowest bytes down, round-trips and sync time in all 26 cells
-(8 scenarios over 1 to 4 wallet sizes). On bytes up and calls it is the lowest
-in 22 and 19 cells, and in the others within 583 bytes (9%) and 10 calls (6%)
-of the lowest. Kept open, it costs the least of all clients on both wallet
-sizes of `live-idle`: a ping a minute and nothing per empty block, about 5 kB
-an hour. bdk is left out of the restart scenarios in that comparison: its
-reopen sync skips the gap past the addresses it handed out and misses
-payments there, see `restart-gap`. The standing tables at the top of
+Three clients take a shortcut that makes them watch fewer addresses than the
+others in some scenarios, and are left out of the comparison there, on both
+sides: bdk in every scenario that reopens a wallet (it syncs only the
+addresses it handed out and misses a payment past them, see `restart-gap`),
+Electrum in `initial-funded` and every reopen but `restart-blocks` (it
+extends its gap only past txs with 3 confirmations), nunchuk in `restart-gap`
+(a payment inside its window does not widen it). See
+[METHODOLOGY.md](METHODOLOGY.md#clients). The standing tables at the top of
 [REPORT.md](REPORT.md) are generated from the results.
 
-On the headers track (bwk with its header scanner against Electrum), bwk has
-the lowest bytes up, round-trips and sync time in all 26 cells, and on bytes
-down and calls is the lowest in 20 cells and within 3% and 2% of Electrum in
-the others. Kept open, it costs about a tenth of what Electrum does.
+On the main track (no header or proof validation where a client can turn it
+off), bwk has the lowest bytes up, bytes down, calls, round-trips and sync
+time in all 26 cells it is compared in (8 scenarios over 1 to 4 wallet
+sizes). Kept open, it costs the least of all clients on both wallet sizes of
+`live-idle`: a ping a minute and nothing per empty block, about 5 kB an hour.
+Every cell where a client sends less than bwk is one where that client takes
+its shortcut: bdk on reopen up to `small`, nunchuk in `restart-gap` up to
+`medium`, Electrum on calls on a reopened `large` (up to 10 fewer).
+
+On the headers track (bwk with its header scanner against Electrum), the
+Electrum shortcut leaves 5 cells to compare, `initial-empty` and
+`restart-blocks`: bwk has the lowest of every measure in all 5. In the other
+cells Electrum sends up to 11 fewer calls (446 to 457) and 156 fewer bytes
+down on `large`, watching up to 24 fewer addresses, and bwk has the lowest
+bytes up, round-trips and sync time. Kept open, bwk costs about a tenth of
+what Electrum does.
 
 Everything is pinned by the flake, so the same revision gives the same bytes
 and calls on any machine. The published numbers are in [REPORT.md](REPORT.md),
