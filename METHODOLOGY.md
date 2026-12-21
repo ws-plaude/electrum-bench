@@ -63,9 +63,10 @@ The tx counts include the spends: every one of them is a fixture tx.
 | `restart-newtx` | reopen it after 1 incoming tx (100,000 sat) and 1 block while it was closed |
 | `restart-gap` | as `restart-newtx`, the tx paid 5 receive addresses past the first unused one |
 | `live-incoming` | sync, then receive 1 tx in the mempool, then confirm it in 1 block, the client running |
+| `live-idle` | reopen the wallet, then keep it open 10 minutes while an empty block is mined every minute, `small` and `large` only, see [live-idle](#live-idle) |
 
-The restart scenarios sync the wallet once first, behind a proxy whose numbers
-are thrown away, and close the client. The measured run then reopens the same
+The restart scenarios and `live-idle` sync the wallet once first, behind a
+proxy whose numbers are thrown away, and close the client. The measured run then reopens the same
 datadir. The incoming tx goes to the fixture's first unused receive address,
 the lowest index with no tx (what a wallet hands out next), except in
 `restart-gap`. On `large` that is index 149, in the hole below the gap edge.
@@ -190,6 +191,126 @@ Clients that read the block time of a confirmed tx fetch a header for it even
 with validation off: bwk, gdk, sparrow and nunchuk count `blockchain.block.header`
 calls in the main track.
 
+## live-idle
+
+What a synced wallet costs while it stays open, per client.
+
+### What runs
+
+The wallet is synced once and closed, as in the restart scenarios, then
+reopened behind a fresh proxy. Once the client prints its done line, the
+orchestrator keeps it open for 600 s of real time (`--idle-secs` changes it),
+and mines one empty block every 60 s from the done line on: blocks at 1 to 9
+minutes, holding only their coinbase, paid to the funder. No payment. Then the
+proxy is stopped and the client closed, with no wait for quiet: a client that
+polls never goes quiet.
+
+Pings and polls run on the clients' own timers, so the duration cannot be
+compressed. The scenario runs on `small` and `large` only. Its cells run in
+parallel, each in a thread of its own with its own bitcoind, electrs, proxy
+and client on ports the OS picks, next to the rest of the matrix: a full pass
+takes about 10 minutes plus the setup. The committed run has 1 run per cell.
+
+### What is recorded
+
+From the proxy's trace, which gives the time, direction, method and bytes of
+every element (`idle.rs`):
+
+- **reopen sync bytes**: every element before the done line, plus the
+  responses to requests sent before it. The proxy's clock and the
+  orchestrator's are a few ms apart, so the last responses of the sync can
+  land just after the done line.
+- **open bytes**, up and down: every other element, in one-second buckets
+  from the done line to the end of the 600 s. Elements after it are left out.
+
+The trace holds the bytes of each element, not the framing between them, so
+the open bytes leave out the framing. The totals table of the scenario counts
+the whole run on the wire, the 10 minutes open included.
+
+### Attribution
+
+Each element open is idle traffic or a block's:
+
+- Pings and fee requests (`server.ping`, `blockchain.estimatefee`,
+  `blockchain.relayfee`, `mempool.get_fee_histogram`) are idle wherever they
+  fall. Every client here sends them on a timer, never because of a block.
+  Several timers run every 60 s, the pace of the blocks, and would otherwise
+  land in a block's window or not depending on when the client connected.
+- Any other element is the block's when it falls in the block's window: the
+  40 s from the second the block is mined in. 40 s covers bdk's 10 s ping
+  plus its sync on `large`; every other client reacts within 2 s.
+- Any other element outside every window is idle.
+
+From these:
+
+- **idle bytes/h**: the pings and fee requests over the whole time open, per
+  second, plus the other idle elements over the seconds outside every window,
+  per second, times 3600.
+- **bytes per block**: the other elements in the windows, less the rate of the
+  other elements outside the windows times the seconds of the windows, divided
+  by the number of blocks. The subtraction removes what a client sends inside
+  a window anyway, GDK's header poll every 2 s.
+- **MB/h at 6 blocks/h**: idle bytes/h plus 6 times bytes per block, the
+  mainnet pace. **MB per 24 h** is 24 times that. 1 MB is 1,000,000 bytes.
+
+The report's row and chart line for a cell come from its median run by open
+bytes, run-1 when the cell has one run.
+
+### Chart
+
+One SVG per track and profile under `results/<rev>/charts/`: the open bytes
+up and down added up second by second, one line per client, the blocks as
+dashed vertical lines. Linear axes. When one client's total is more than 10
+times the next one, a second chart leaves it out, so the others can be read.
+
+### Per client
+
+What each client does while open, from its source at the pinned version and
+from the traces:
+
+| client | while open | per empty block |
+| --- | --- | --- |
+| bwk | `server.ping` every 60 s (`PING_INTERVAL` in `electrum/src/client/mod.rs` of bwk) | nothing: with the header scanner off it does not subscribe headers, and an empty block changes no script hash status |
+| bwk-headers | the same ping on each of its 3 connections | the header notification of its header follower, which carries the header |
+| electrum | `server.ping` after a random delay of 0 to 300 s, sometimes followed by more (`Interface.ping`, `_maybe_send_noise` in `interface.py`); 6 `estimatefee` and a `mempool.get_fee_histogram` every 60 s (`request_fee_estimates`), each padded to 1 KB up | the header notification. The first blocks also subscribe new addresses (5 on `small` at the 2nd block, 24 on `large` at the 1st and 2nd): the fixture's last txs reach 3 confirmations and Electrum extends its addresses past them (`address_is_old`) |
+| bdk | none of its own, see below | none of its own, see below |
+| gdk | `blockchain.headers.subscribe` every 2 s, as a request | the header notification |
+| sparrow | `server.ping`, 8 `estimatefee` and a `mempool.get_fee_histogram` every 60 s | the header notification |
+| bluewallet | `server.ping` from rn-electrum-client's keepalive, then nothing, see below | the header notification, which the app does not read |
+| nunchuk | `server.ping` every 5 s (`interval_` in `src/backend/electrum/client.cpp`) | the header notification |
+
+**bdk** has no behaviour of its own once synced: `bdk_electrum` syncs when
+the app calls it. The runner takes the cheapest app behaviour that still
+follows the chain: `sync` of the revealed spks on each new block, and nothing
+else (`bench-bdk --sync-on-block`). `electrum_client` reads the socket only
+during a call, so a header notification is seen only at the next request
+(`ping` is documented as the call for it): the runner pings every 10 s and
+syncs when a header notification came. 10 s is an app choice, not bdk's.
+`live-incoming` keeps its `--watch` backoff: syncing on blocks only would
+never show the payment in the mempool.
+
+**bluewallet** does not refresh while open: no timer, and the header
+notifications its connection subscribes to are never read. The runner stays
+connected without a refresh, which is what the app does. The connection's
+`keepAlive` (`index.js` of BlueWallet/rn-electrum-client `83420b8`) arms a
+5 s timer after each response and pings when more than 5,000 ms passed since
+the last call. Only a response arms it again: when the timer fires 5,000 ms
+or less after the last call, it sends nothing and stops for good. How many
+pings come before that depends on timing: 11 on `small` and 31 on `large` in
+the committed run, none after the third minute.
+
+### Limits
+
+- The duration is real time, and 10 minutes is short against timers of up to
+  5 minutes: Electrum's random ping moves its idle rate from run to run.
+- Regtest empty blocks: a mainnet block may pay the wallet, and the mempool is
+  never empty. This measures the cost of staying open, not of receiving.
+- The extrapolation assumes the 10 minutes repeat: a client whose behaviour
+  changes after a while (BlueWallet's keepalive, Electrum's address extension
+  on the first blocks) is over or under counted.
+- Server behaviour is electrs 0.12's: a server pushing more, or less, changes
+  the numbers of every client.
+
 ## Clients
 
 ### bwk
@@ -280,6 +401,8 @@ the call returning with the expected balance. Plain TCP, no TLS feature.
 - No mempool signal: under `--watch` it syncs again after a delay doubling from
   1 s to 32 s, back to 1 s on a change or a new block. `live-incoming` traffic
   depends on where the incoming tx falls in that schedule.
+- In `live-idle`, `--sync-on-block` instead: a ping every 10 s and a sync on
+  each new block, see [live-idle](#per-client).
 - Runner elapsed counts from process start.
 
 ### gdk
@@ -403,11 +526,12 @@ payment was seen. When they are not, the report shows `min..max` and DRIFT.
 Known causes:
 
 - **electrum**: `server.ping` at a random time; a run that catches one has 1
-  more call.
+  more call. In `live-idle`, its idle rate moves with them.
 - **bdk**, `live-incoming`: the number of syncs depends on where the incoming
   tx and the block fall in its backoff.
 - **gdk**, `live-incoming`: one `headers.subscribe` poll more or less.
-- **bluewallet**: round-trips only, from its timing-based batching.
+- **bluewallet**: round-trips only, from its timing-based batching. In
+  `live-idle`, the number of keepalive pings before they stop.
 
 Times always vary; they are reported as a median and a range.
 
