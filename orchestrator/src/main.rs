@@ -318,7 +318,7 @@ fn run_cell(
         write_json(&out.join(run_file(n)), &run)?;
         let trace_out = out.join(format!("run-{n}.jsonl"));
         fs::copy(&trace, &trace_out).map_err(Error::io(&trace))?;
-        let wire = run.report.wire();
+        let wire = run.wire;
         if wire.unattributed > 0 {
             eprintln!(
                 "WARNING: {} unattributed elements in {}",

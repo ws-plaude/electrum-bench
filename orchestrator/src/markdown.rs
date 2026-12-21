@@ -6,7 +6,7 @@ use crate::{
     chart::{self, Series},
     idle::{BLOCK_INTERVAL, BLOCK_WINDOW_SECS, MAINNET_BLOCKS_PER_HOUR, Open},
     profile::Profile,
-    report::{MethodStats, Snapshot},
+    report::MethodStats,
     results::{CellResults, Measure, Outcome, Results, TrackResults},
     runner::{KeepOpen, Runner},
     scenario::{Payment, Run, Scenario},
@@ -53,7 +53,7 @@ enum Group {
     History,
     TxBodies,
     HeadersProofs,
-    FeesServer,
+    Server,
     Other,
 }
 
@@ -63,7 +63,7 @@ impl Group {
         Group::History,
         Group::TxBodies,
         Group::HeadersProofs,
-        Group::FeesServer,
+        Group::Server,
         Group::Other,
     ];
 
@@ -73,7 +73,7 @@ impl Group {
             Group::History => "history",
             Group::TxBodies => "tx bodies",
             Group::HeadersProofs => "headers and proofs",
-            Group::FeesServer => "fees and server",
+            Group::Server => "server",
             Group::Other => "other",
         }
     }
@@ -92,10 +92,7 @@ impl Group {
             | "blockchain.block.headers"
             | "blockchain.transaction.get_merkle"
             | "blockchain.transaction.id_from_pos" => Group::HeadersProofs,
-            "blockchain.estimatefee" | "blockchain.relayfee" | "mempool.get_fee_histogram" => {
-                Group::FeesServer
-            }
-            m if m.starts_with("server.") => Group::FeesServer,
+            m if m.starts_with("server.") => Group::Server,
             _ => Group::Other,
         }
     }
@@ -263,7 +260,9 @@ fn render_totals(out: &mut String, track: &TrackResults) {
          otherwise. Times are in ms, median then `(min..max)`: `sync` is measured by the \
          orchestrator the same way for every client, `runner` is what the runner itself \
          reports. In a scenario with an incoming payment, `payment` says whether the client \
-         showed it, see [{METHODOLOGY}]({METHODOLOGY}#missed-payments). See \
+         showed it, see [{METHODOLOGY}]({METHODOLOGY}#missed-payments). Fee, server \
+         information and ping calls are left out of every number, see \
+         [{METHODOLOGY}]({METHODOLOGY}#calls-left-out). See \
          [{METHODOLOGY}]({METHODOLOGY}#measurement).\n\n"
     ));
     for scenario in Scenario::ALL {
@@ -314,58 +313,56 @@ fn traffic_row(label: &str, method: &str, per_run: &[Traffic]) -> Vec<String> {
     ]
 }
 
-fn method_traffic(report: &Snapshot, method: &str) -> Traffic {
+fn method_traffic(run: &Run, method: &str) -> Traffic {
     let mut traffic = Traffic::default();
-    if let Some(stats) = report.totals.methods.get(method) {
+    if let Some(stats) = run.report.totals.methods.get(method) {
         traffic.add(stats);
     }
     traffic
 }
 
-fn group_traffic(report: &Snapshot, group: Group) -> Traffic {
+fn group_traffic(run: &Run, scenario: Scenario, group: Group) -> Traffic {
     let mut traffic = Traffic::default();
-    for (method, stats) in &report.totals.methods {
-        if Group::of(method) == group {
+    for (method, stats) in &run.report.totals.methods {
+        if Group::of(method) == group && scenario.counts(method) {
             traffic.add(stats);
         }
     }
     traffic
 }
 
-fn framing_traffic(report: &Snapshot) -> Traffic {
-    let mut traffic = Traffic::default();
-    for conn in &report.connections {
-        traffic.up += conn.framing_bytes_up;
-        traffic.down += conn.framing_bytes_down;
+fn framing_traffic(run: &Run) -> Traffic {
+    Traffic {
+        calls: 0,
+        up: run.wire.framing_up,
+        down: run.wire.framing_down,
     }
-    traffic
 }
 
-fn unattributed_traffic(report: &Snapshot) -> Traffic {
+fn unattributed_traffic(run: &Run) -> Traffic {
     let mut traffic = Traffic::default();
-    for conn in &report.connections {
+    for conn in &run.report.connections {
         traffic.add(&conn.unattributed);
     }
     traffic
 }
 
-fn total_traffic(report: &Snapshot) -> Traffic {
-    let wire = report.wire();
+fn total_traffic(run: &Run) -> Traffic {
     Traffic {
-        calls: wire.calls,
-        up: wire.bytes_up,
-        down: wire.bytes_down,
+        calls: run.wire.calls,
+        up: run.wire.bytes_up,
+        down: run.wire.bytes_down,
     }
 }
 
-fn breakdown_rows(runs: &[Run]) -> Vec<Vec<String>> {
-    let reports: Vec<&Snapshot> = runs.iter().map(|r| &r.report).collect();
-    let per_run = |f: &dyn Fn(&Snapshot) -> Traffic| -> Vec<Traffic> {
-        reports.iter().map(|r| f(r)).collect()
-    };
-    let methods: BTreeSet<&str> = reports
+/// The counted methods of `runs`, grouped, then the unattributed elements,
+/// the framing and the total.
+fn breakdown_rows(runs: &[Run], scenario: Scenario) -> Vec<Vec<String>> {
+    let per_run = |f: &dyn Fn(&Run) -> Traffic| -> Vec<Traffic> { runs.iter().map(f).collect() };
+    let methods: BTreeSet<&str> = runs
         .iter()
-        .flat_map(|r| r.totals.methods.keys().map(String::as_str))
+        .flat_map(|r| r.report.totals.methods.keys().map(String::as_str))
+        .filter(|m| scenario.counts(m))
         .collect();
     let mut rows = Vec::new();
     for group in Group::ALL {
@@ -380,7 +377,7 @@ fn breakdown_rows(runs: &[Run]) -> Vec<Vec<String>> {
         rows.push(traffic_row(
             &format!("**{}**", group.name()),
             "",
-            &per_run(&|r| group_traffic(r, group)),
+            &per_run(&|r| group_traffic(r, scenario, group)),
         ));
         for method in in_group {
             rows.push(traffic_row(
@@ -408,7 +405,7 @@ fn render_breakdown_cell(out: &mut String, cell: &CellResults) {
         Outcome::Runs(runs) => table(
             out,
             &["group", "method", "calls", "bytes up", "bytes down"],
-            &breakdown_rows(runs),
+            &breakdown_rows(runs, cell.scenario),
         ),
     }
 }
@@ -416,10 +413,11 @@ fn render_breakdown_cell(out: &mut String, cell: &CellResults) {
 fn render_breakdown(out: &mut String, track: &TrackResults) {
     out.push_str(&format!("## {} track: per method\n\n", track.track));
     out.push_str(&format!(
-        "Every Electrum method each client sends, grouped, on the scenarios that move the \
-         most data. A notification the server pushes counts as bytes down of its method, \
-         not as a call. Framing is the brackets, commas and newlines that belong to no \
-         single element. See [{METHODOLOGY}]({METHODOLOGY}#measurement).\n\n"
+        "Every counted Electrum method each client sends, grouped, on the scenarios that \
+         move the most data. A notification the server pushes counts as bytes down of its \
+         method, not as a call. Framing is the brackets, commas and newlines that belong to \
+         no single element, the counted share of it. See \
+         [{METHODOLOGY}]({METHODOLOGY}#measurement).\n\n"
     ));
     for scenario in DETAILED {
         for profile in FUNDED {
@@ -637,8 +635,9 @@ fn render_live_idle(
         "What keeping a synced wallet open costs: the wallet is reopened, then kept open \
          while one empty block is mined every {} s. Bytes are up and down together, from \
          the proxy's trace, starting at the client's done line: `reopen sync bytes` is \
-         everything before it and the responses to its requests. Pings and fee requests \
-         run on timers and are idle traffic wherever they fall. Any other element is a \
+         everything before it and the responses to its requests. Fee and server information \
+         calls are left out; pings are counted, they run on timers and are idle traffic \
+         wherever they fall. Any other element is a \
          block's when it falls in the {BLOCK_WINDOW_SECS} s from that block on, idle \
          otherwise. `idle bytes/h` is the idle traffic per hour; `bytes per block` is the \
          block traffic less what the rate of the other elements outside the windows gives \

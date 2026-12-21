@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     runner::KeepOpen,
+    scenario::{PING, Scenario},
     trace::{Dir, Element},
 };
 
@@ -19,16 +20,8 @@ pub const MAINNET_BLOCKS_PER_HOUR: f64 = 6.0;
 const SECS_PER_HOUR: f64 = 3600.0;
 const HOURS_PER_DAY: f64 = 24.0;
 
-/// Sent on a timer by every client here, never because of a block.
-const PINGS_AND_FEES: [&str; 4] = [
-    "server.ping",
-    "blockchain.estimatefee",
-    "blockchain.relayfee",
-    "mempool.get_fee_histogram",
-];
-
-/// What the client moved from the end of its sync on, as written to
-/// `run-N.json`.
+/// What the client moved from the end of its sync on, of the elements
+/// `live-idle` counts, as written to `run-N.json`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Open {
     /// Bytes of the reopen sync: every element up to its end, and the
@@ -41,8 +34,9 @@ pub struct Open {
     /// `i`, one entry per second the wallet was kept open.
     pub up: Vec<u64>,
     pub down: Vec<u64>,
-    /// The part of `up` and `down` that is [`PINGS_AND_FEES`], per second.
-    pub pings_fees: Vec<u64>,
+    /// The part of `up` and `down` that is [`PING`], sent on a timer by
+    /// every client here, never because of a block. Per second.
+    pub pings: Vec<u64>,
 }
 
 impl Open {
@@ -64,10 +58,13 @@ impl Open {
             blocks,
             up: vec![0; secs],
             down: vec![0; secs],
-            pings_fees: vec![0; secs],
+            pings: vec![0; secs],
         };
         let mut sync_requests = HashSet::new();
-        for element in elements {
+        let counted = elements
+            .iter()
+            .filter(|e| Scenario::LiveIdle.counts(e.method()));
+        for element in counted {
             let request = element.request();
             if element.elapsed_secs <= synced_secs {
                 if element.dir == Dir::Up {
@@ -101,8 +98,8 @@ impl Open {
             Dir::Up => self.up[second] += element.bytes,
             Dir::Down => self.down[second] += element.bytes,
         }
-        if PINGS_AND_FEES.contains(&element.method()) {
-            self.pings_fees[second] += element.bytes;
+        if element.method() == PING {
+            self.pings[second] += element.bytes;
         }
     }
 
@@ -154,7 +151,7 @@ impl Open {
         let in_window = self.in_block_window();
         let (mut other_idle, mut idle_secs, mut other_window, mut window_secs) = (0, 0, 0, 0);
         for (second, in_window) in in_window.into_iter().enumerate() {
-            let other = self.up[second] + self.down[second] - self.pings_fees[second];
+            let other = self.up[second] + self.down[second] - self.pings[second];
             if in_window {
                 other_window += other;
                 window_secs += 1;
@@ -163,9 +160,9 @@ impl Open {
                 idle_secs += 1;
             }
         }
-        let pings_fees: u64 = self.pings_fees.iter().sum();
+        let pings: u64 = self.pings.iter().sum();
         let other_idle_per_sec = other_idle as f64 / idle_secs as f64;
-        let idle_per_sec = pings_fees as f64 / self.up.len() as f64 + other_idle_per_sec;
+        let idle_per_sec = pings as f64 / self.up.len() as f64 + other_idle_per_sec;
         let per_block = (other_window as f64 - other_idle_per_sec * window_secs as f64)
             / self.blocks.len() as f64;
         Cost {
@@ -175,13 +172,13 @@ impl Open {
     }
 }
 
-/// What being open costs, in bytes up and down together. For a client that
-/// follows the chain on its own, pings and fee requests are idle wherever
-/// they fall; any other element is the block's when it falls in a block
+/// What being open costs, in bytes up and down together, of the elements
+/// `live-idle` counts. For a client that follows the chain on its own, pings
+/// are idle wherever they fall; any other element is the block's when it falls in a block
 /// window, idle otherwise. For one synced on a timer, every element is idle.
 #[derive(Debug, Clone, Copy)]
 pub struct Cost {
-    /// Pings and fees over the whole time open, plus the other elements of
+    /// Pings over the whole time open, plus the other elements of
     /// the seconds outside every block window, per hour. Every element for a
     /// client synced on a timer.
     pub idle_per_hour: f64,

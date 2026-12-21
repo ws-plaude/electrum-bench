@@ -82,7 +82,7 @@ pub struct Results {
 impl Run {
     pub fn measure(&self, runner: &Runner) -> Measure {
         Measure {
-            wire: self.report.wire(),
+            wire: self.wire,
             sync_ms: self.sync_ms,
             elapsed_ms: self.states.first().map(|s| s.elapsed_ms),
             open_per_hour: self

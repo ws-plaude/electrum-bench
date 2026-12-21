@@ -17,10 +17,25 @@ use crate::{
     mitm::Mitm,
     node::{Bitcoind, Electrs},
     profile::{Chain, Expected, INCOMING_SAT, Incoming, Profile},
-    report::Snapshot,
+    report::{Snapshot, Wire},
     runner::{AfterSync, Client, Runner, State},
     trace::{self, Follower, QUIET, SyncSpan},
 };
+
+/// Calls that are not part of scanning a wallet: fees and server
+/// information, and keepalive pings. Left out of every number but
+/// `live-idle`'s pings, see [`Scenario::counts`].
+const NON_SCAN: [&str; 8] = [
+    "blockchain.estimatefee",
+    "blockchain.relayfee",
+    "mempool.get_fee_histogram",
+    "server.banner",
+    "server.donation_address",
+    "server.features",
+    "server.peers.subscribe",
+    PING,
+];
+pub const PING: &str = "server.ping";
 
 /// Blocks mined while the client is closed in `restart-blocks`.
 const RESTART_BLOCKS: u32 = 6;
@@ -110,6 +125,13 @@ impl Scenario {
         }
     }
 
+    /// Whether the scenario's numbers count `method`. `live-idle` measures
+    /// what staying open costs, and keeping a connection open is part of it:
+    /// it counts the pings.
+    pub fn counts(self, method: &str) -> bool {
+        !NON_SCAN.contains(&method) || (self == Scenario::LiveIdle && method == PING)
+    }
+
     /// Whether the client has synced once, and was closed, before the
     /// measured run.
     pub fn reopens(self) -> bool {
@@ -179,6 +201,8 @@ pub struct Run {
     /// `live-idle` only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<Open>,
+    /// The counted numbers, from `report` and the trace.
+    pub wire: Wire,
     pub report: Snapshot,
 }
 
@@ -290,6 +314,7 @@ impl Cell<'_> {
             states,
             marks,
             open,
+            wire: Wire::count(&report, &elements, |method| self.scenario.counts(method)),
             report,
         };
         Ok((run, trace))

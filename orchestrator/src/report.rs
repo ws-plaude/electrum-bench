@@ -1,9 +1,11 @@
 //! Mirror of the bwk-mitm JSON report (`bwk_mitm::metrics::Snapshot` at the
-//! pinned bwk rev), plus the totals the bench compares across repeats.
+//! pinned bwk rev), and the numbers the bench counts from it and the trace.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
+
+use crate::trace::{Dir, Element};
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MethodStats {
@@ -90,39 +92,119 @@ pub struct Snapshot {
     pub totals: Totals,
 }
 
-/// The wire totals of one run. Bytes count everything on the wire: every
-/// method, the unattributed bucket and the framing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The numbers of one run, counted from the report and the trace: every
+/// element of a method the scenario counts (see
+/// [`Scenario::counts`](crate::scenario::Scenario::counts)), the unattributed
+/// bucket, and a share of the framing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wire {
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub calls: u64,
     pub round_trips: u64,
+    /// Connections carrying at least one counted element.
     pub connections: usize,
     pub unattributed: u64,
+    pub framing_up: u64,
+    pub framing_down: u64,
 }
 
-impl Snapshot {
-    pub fn wire(&self) -> Wire {
+/// Elements of one connection in one direction: all of them, and the
+/// counted ones.
+#[derive(Default)]
+struct Share {
+    all: u64,
+    counted: u64,
+}
+
+impl Share {
+    /// The counted share of `bytes`, rounded.
+    fn of(&self, bytes: u64) -> u64 {
+        match self.all {
+            0 => 0,
+            all => (bytes * self.counted + all / 2) / all,
+        }
+    }
+}
+
+/// What the trace says of one connection.
+#[derive(Default)]
+struct ConnTrace {
+    up: Share,
+    down: Share,
+    /// Round-trips holding at least one counted request.
+    round_trips: u64,
+    last_up: bool,
+    counted_in_burst: bool,
+}
+
+impl ConnTrace {
+    /// A request after anything but a request starts a round-trip, as
+    /// bwk-mitm counts them.
+    fn add(&mut self, dir: Dir, counted: bool) {
+        let share = match dir {
+            Dir::Up => &mut self.up,
+            Dir::Down => &mut self.down,
+        };
+        share.all += 1;
+        share.counted += u64::from(counted);
+        let up = dir == Dir::Up;
+        if up && !self.last_up {
+            self.counted_in_burst = false;
+        }
+        if up && counted && !self.counted_in_burst {
+            self.counted_in_burst = true;
+            self.round_trips += 1;
+        }
+        self.last_up = up;
+    }
+}
+
+impl Wire {
+    /// The framing of a connection, which belongs to no element, is split
+    /// in proportion to its counted elements, per direction.
+    pub fn count(report: &Snapshot, elements: &[Element], counts: impl Fn(&str) -> bool) -> Self {
+        let mut traces: HashMap<u64, ConnTrace> = HashMap::new();
+        for element in elements {
+            let counted = element.method.as_deref().is_none_or(&counts);
+            traces
+                .entry(element.conn)
+                .or_default()
+                .add(element.dir, counted);
+        }
         let mut wire = Wire {
             bytes_up: 0,
             bytes_down: 0,
             calls: 0,
             round_trips: 0,
-            connections: self.connections.len(),
+            connections: 0,
             unattributed: 0,
+            framing_up: 0,
+            framing_down: 0,
         };
-        for conn in &self.connections {
-            for stats in conn.methods.values().chain([&conn.unattributed]) {
+        for conn in &report.connections {
+            let trace = traces.remove(&conn.id).unwrap_or_default();
+            if trace.up.counted + trace.down.counted == 0 {
+                continue;
+            }
+            let counted = conn
+                .methods
+                .iter()
+                .filter(|(method, _)| counts(method))
+                .map(|(_, stats)| stats);
+            for stats in counted.chain([&conn.unattributed]) {
                 wire.bytes_up += stats.bytes_up;
                 wire.bytes_down += stats.bytes_down;
                 wire.calls += stats.calls;
             }
-            wire.bytes_up += conn.framing_bytes_up;
-            wire.bytes_down += conn.framing_bytes_down;
-            wire.round_trips += conn.round_trips;
+            wire.framing_up += trace.up.of(conn.framing_bytes_up);
+            wire.framing_down += trace.down.of(conn.framing_bytes_down);
+            wire.round_trips += trace.round_trips;
+            wire.connections += 1;
             wire.unattributed += conn.unattributed.calls + conn.unattributed.responses;
         }
+        wire.bytes_up += wire.framing_up;
+        wire.bytes_down += wire.framing_down;
         wire
     }
 }

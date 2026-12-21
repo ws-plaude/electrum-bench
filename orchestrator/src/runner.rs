@@ -208,7 +208,7 @@ pub const RUNNERS: &[Runner] = &[
         keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
-        note: "SPV off. Subscribes 40 script hashes per keychain on an empty wallet, and opens 3 connections: the wallet, fees at login, one server.ping.",
+        note: "SPV off. Subscribes 40 script hashes per keychain on an empty wallet. Opens 3 connections: the wallet, and 2 that carry only fees at login and one server.ping, left out.",
         caveat: None,
     },
     Runner {
