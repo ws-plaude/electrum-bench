@@ -3,23 +3,34 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/ddb397fda8b255035d717e1d2b9170f57a8edfc7";
+    # bwk-bitcoin/bwk PR #190 head, based on bfa87e38.
+    bwk = {
+      url = "github:ws-plaude/bwk/a6d09a70a4981571bca5bb59c9008b9ed0b7b786";
+      flake = false;
+    };
   };
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, bwk }:
     let
       systems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      bwkMitm = pkgs: pkgs.callPackage ./nix/bwk-mitm.nix { inherit bwk; };
     in
     {
+      packages = forAllSystems (pkgs: {
+        bwk-mitm = bwkMitm pkgs;
+      });
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
             bitcoind
             electrs
+            (bwkMitm pkgs)
             cargo
             rustc
             clippy

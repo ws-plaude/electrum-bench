@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "bwk": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797853130,
+        "narHash": "sha256-5JMAiikHvfzT88y6qi6PbFB8wQSqIWAKjrdYSWYqNvU=",
+        "owner": "ws-plaude",
+        "repo": "bwk",
+        "rev": "a6d09a70a4981571bca5bb59c9008b9ed0b7b786",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ws-plaude",
+        "repo": "bwk",
+        "rev": "a6d09a70a4981571bca5bb59c9008b9ed0b7b786",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796208495,
@@ -18,6 +35,7 @@
     },
     "root": {
       "inputs": {
+        "bwk": "bwk",
         "nixpkgs": "nixpkgs"
       }
     }
