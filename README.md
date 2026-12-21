@@ -8,7 +8,7 @@ sitting between the client and a local regtest electrs.
 Clients: bwk, bdk, Electrum, Sparrow, Blockstream GDK, libnunchuk and
 BlueWallet. Liana is left out, it syncs through bdk_electrum.
 
-## Results
+## Where bwk stands
 
 On the main track (no header or proof validation where a client can turn it
 off), bwk has the lowest bytes down, round-trips and sync time in all 24 cells
@@ -21,8 +21,6 @@ payments there, see `restart-gap`. The standing tables at the top of
 
 On the headers track (bwk with its header scanner against Electrum), bwk is
 behind on round-trips on the medium and large first syncs.
-
-## Reproduce
 
 Everything is pinned by the flake, so the same revision gives the same bytes
 and calls on any machine. The published numbers are in [REPORT.md](REPORT.md),
