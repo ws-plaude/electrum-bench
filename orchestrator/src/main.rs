@@ -3,6 +3,7 @@
 
 mod error;
 mod fixture;
+mod idle;
 mod markdown;
 mod mitm;
 mod node;
@@ -19,11 +20,15 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
+    thread,
+    time::Duration,
 };
 
 use crate::{
     error::Error,
     fixture::Keys,
+    idle::BLOCK_INTERVAL,
     profile::Profile,
     report::Wire,
     results::{MATRIX_FILE, Matrix, NA_FILE, NotApplicable, VERSIONS_FILE, run_file},
@@ -36,6 +41,10 @@ const REV_VAR: &str = "ELECTRUM_BENCH_REV";
 /// A JSON file naming the version of every pinned piece, written by the flake.
 const VERSIONS_VAR: &str = "ELECTRUM_BENCH_VERSIONS";
 const DEFAULT_REPEAT: usize = 5;
+const DEFAULT_IDLE_SECS: u64 = 600;
+/// `live-idle` lasts at least this many block intervals, so it mines a block
+/// and sees it settle.
+const MIN_IDLE_BLOCKS: u32 = 2;
 const LOCAL: &str = "local";
 const DEFAULT_RESULTS: &str = "results";
 const DEFAULT_REPORT: &str = "REPORT.md";
@@ -60,6 +69,7 @@ struct Args {
     profiles: Vec<Profile>,
     repeat: usize,
     results: PathBuf,
+    open_for: Duration,
 }
 
 fn usage() -> &'static str {
@@ -81,13 +91,16 @@ OPTIONS:
     --track <main|headers>   the set of clients compared (default: main)
     --server <local>         the Electrum server to measure against (default: local)
     --repeat <n>             runs per cell (default: 5)
+    --idle-secs <n>          how long live-idle keeps the wallet open after its sync,
+                             in real seconds (default: 600, at least 120)
     --results <dir>          where results are written (default: results)
     -h, --help               print this help
 
 CLIENTS:     main: bwk, electrum, bdk, gdk, sparrow, bluewallet, nunchuk
              headers: bwk-headers, electrum
 SCENARIOS:   initial-empty, initial-funded, restart-idle, restart-blocks,
-             restart-newtx, restart-gap, live-incoming
+             restart-newtx, restart-gap, live-incoming, live-idle (small and
+             large only, its cells run in parallel with the rest)
 PROFILES:    empty, small, medium, large
 "
 }
@@ -130,6 +143,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
     let mut all = false;
     let mut repeat = DEFAULT_REPEAT;
     let mut results = PathBuf::from(DEFAULT_RESULTS);
+    let min_idle = BLOCK_INTERVAL * MIN_IDLE_BLOCKS;
+    let mut open_for = Duration::from_secs(DEFAULT_IDLE_SECS);
 
     while let Some(arg) = args.next() {
         let mut value = || {
@@ -152,6 +167,20 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
                     .ok_or_else(|| Error::Args(format!("invalid --repeat: {v}")))?;
             }
             "--results" => results = PathBuf::from(value()?),
+            "--idle-secs" => {
+                let v = value()?;
+                open_for = v
+                    .parse()
+                    .ok()
+                    .map(Duration::from_secs)
+                    .filter(|d| *d >= min_idle)
+                    .ok_or_else(|| {
+                        Error::Args(format!(
+                            "invalid --idle-secs: {v}, at least {} expected",
+                            min_idle.as_secs()
+                        ))
+                    })?;
+            }
             other => return Err(Error::Args(format!("unknown argument: {other}"))),
         }
     }
@@ -191,6 +220,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, Error> {
         profiles,
         repeat,
         results,
+        open_for,
     })
 }
 
@@ -333,45 +363,67 @@ fn run_matrix(args: &Args, rev: &str, work: &Path) -> Result<bool, Error> {
     };
     write_json(&out.join(MATRIX_FILE), &matrix)?;
 
-    let mut attributed = true;
-    for &profile in &args.profiles {
-        let cells: Vec<(&Runner, Scenario)> = args
-            .clients
-            .iter()
-            .flat_map(|&runner| {
-                args.scenarios
-                    .iter()
-                    .filter(|sc| sc.applies_to(profile))
-                    .map(move |&sc| (runner, sc))
-            })
-            .collect();
-        if cells.is_empty() {
-            continue;
-        }
-        println!("funding profile {profile}");
-        let profile_work = work.join(profile.name());
-        let chain = profile::build(profile, &keys, &profile_work.join("template"))?;
-        for (runner, scenario) in cells {
-            let cell_out = out
-                .join(runner.name)
-                .join(scenario.name())
-                .join(profile.name());
-            let label = format!("{:<14} {:<15} {profile:<7}", runner.name, scenario.name());
-            if let Some(reason) = runner.unsupported_reason(scenario) {
-                skip_cell(&label, reason, &cell_out)?;
+    // live-idle cells last real minutes and idle most of it: each runs in a
+    // thread of its own, next to the rest of the matrix.
+    thread::scope(|scope| {
+        let mut attributed = true;
+        let mut idle_cells = Vec::new();
+        for &profile in &args.profiles {
+            let cells: Vec<(&Runner, Scenario)> = args
+                .clients
+                .iter()
+                .flat_map(|&runner| {
+                    args.scenarios
+                        .iter()
+                        .filter(|sc| sc.applies_to(profile))
+                        .map(move |&sc| (runner, sc))
+                })
+                .collect();
+            if cells.is_empty() {
                 continue;
             }
-            let cell = Cell {
-                keys: &keys,
-                runner,
-                scenario,
-                chain: &chain,
-            };
-            let cell_work = profile_work.join(runner.name).join(scenario.name());
-            attributed &= run_cell(&cell, &label, args.repeat, &cell_work, &cell_out)?;
+            println!("funding profile {profile}");
+            let profile_work = work.join(profile.name());
+            let chain = Arc::new(profile::build(
+                profile,
+                &keys,
+                &profile_work.join("template"),
+            )?);
+            for (runner, scenario) in cells {
+                let cell_out = out
+                    .join(runner.name)
+                    .join(scenario.name())
+                    .join(profile.name());
+                let label = format!("{:<14} {:<15} {profile:<7}", runner.name, scenario.name());
+                if let Some(reason) = runner.unsupported_reason(scenario) {
+                    skip_cell(&label, reason, &cell_out)?;
+                    continue;
+                }
+                let cell_work = profile_work.join(runner.name).join(scenario.name());
+                let chain_cloned = chain.clone();
+                let keys = &keys;
+                let run = move || {
+                    let cell = Cell {
+                        keys,
+                        runner,
+                        scenario,
+                        chain: &chain_cloned,
+                        open_for: args.open_for,
+                    };
+                    run_cell(&cell, &label, args.repeat, &cell_work, &cell_out)
+                };
+                if scenario == Scenario::LiveIdle {
+                    idle_cells.push(scope.spawn(run));
+                } else {
+                    attributed &= run()?;
+                }
+            }
         }
-    }
-    Ok(attributed)
+        for cell in idle_cells {
+            attributed &= cell.join().expect("a live-idle cell does not panic")?;
+        }
+        Ok(attributed)
+    })
 }
 
 fn run(args: Args) -> Result<bool, Error> {

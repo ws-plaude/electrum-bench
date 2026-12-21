@@ -73,6 +73,17 @@ impl FromStr for Track {
 /// Prepares a client's fresh datadir.
 pub type Setup = fn(&Path) -> Result<(), Error>;
 
+/// What a client does once it has reported its synced state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterSync {
+    /// Stays connected, prints nothing more.
+    Wait,
+    /// `--watch`: prints every change of its state.
+    Watch,
+    /// Stays connected with [`Runner::keep_open_args`].
+    KeepOpen,
+}
+
 /// A scenario the client cannot run, reported as N/A with its reason.
 pub struct Unsupported {
     pub scenario: Scenario,
@@ -86,6 +97,9 @@ pub struct Runner {
     /// The fixture key form this client imports.
     pub descriptor: fn(&Keys) -> &str,
     pub extra_args: &'static [&'static str],
+    /// Added in `live-idle`: how the runner keeps the wallet synced while it
+    /// is open, for a client that leaves it to the app.
+    pub keep_open_args: &'static [&'static str],
     /// Runs once on the fresh datadir, before the client first starts.
     pub setup: Option<Setup>,
     pub unsupported: &'static [Unsupported],
@@ -102,6 +116,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-bwk",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
+        keep_open_args: &[],
         setup: None,
         unsupported: &[],
         note: "Header scanner off. Subscribes every derived script hash on each start, fetches history and tx bodies only where the status changed, and a block.header per confirmation height for the block time.",
@@ -113,6 +128,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-bwk",
         descriptor: |keys| &keys.multipath,
         extra_args: &["--header-scanner"],
+        keep_open_args: &[],
         setup: None,
         unsupported: &[],
         note: "bwk with its header scanner: syncs and validates the header chain and checks a merkle proof per confirmed tx, over 3 connections.",
@@ -126,6 +142,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-electrum",
         descriptor: |keys| &keys.vpub,
         extra_args: &[],
+        keep_open_args: &[],
         setup: None,
         unsupported: &[],
         note: "Syncs the header chain and checks a merkle proof per tx in both tracks, it cannot be turned off. Pads each write to at least 1024 bytes and pings at random times.",
@@ -138,6 +155,8 @@ pub const RUNNERS: &[Runner] = &[
         // Split by the runner into the receive and change descriptors.
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
+        // bdk has no behaviour of its own once synced, see METHODOLOGY.md.
+        keep_open_args: &["--sync-on-block"],
         setup: None,
         unsupported: &[],
         note: "Takes a shortcut that misses payments: a reopened wallet only syncs the spks bdk revealed itself, never the gap past them, so a payment past its last handed out address is not seen (restart-gap). Never subscribes: re-requests get_history for every revealed spk each sync, and a merkle proof for its confirmed txs on each start, as the bdk_wallet example keeps no anchor cache across restarts.",
@@ -151,6 +170,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-gdk",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
+        keep_open_args: &[],
         setup: None,
         unsupported: &[],
         note: "SPV off. Subscribes 40 script hashes per keychain on an empty wallet, and opens 3 connections: the wallet, fees at login, one server.ping.",
@@ -162,6 +182,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "sparrow-runner",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
+        keep_open_args: &[],
         setup: None,
         unsupported: &[],
         note: "verifyTransactions off. Account discovery adds get_history on receive 0 to 19 on creation. No sync-done signal: sync ms includes the runner's 2 s quiet window.",
@@ -173,6 +194,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-bluewallet",
         descriptor: |keys| &keys.vpub,
         extra_args: &[],
+        keep_open_args: &[],
         setup: None,
         unsupported: &[Unsupported {
             scenario: Scenario::LiveIncoming,
@@ -187,6 +209,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-nunchuk",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
+        keep_open_args: &[],
         setup: None,
         unsupported: &[],
         note: "libnunchuk with nix/nunchuk.patch. No header or proof checks, a block.header per confirmation height for the block time. Batches its requests to electrs.",
@@ -240,7 +263,7 @@ impl Runner {
         server: &str,
         datadir: &Path,
         expect_balance: Option<u64>,
-        watch: bool,
+        after_sync: AfterSync,
         log: PathBuf,
     ) -> Result<Client, Error> {
         let mut command = Command::new(self.program);
@@ -251,8 +274,14 @@ impl Runner {
         if let Some(sat) = expect_balance {
             command.args(["--expect-balance".to_string(), sat.to_string()]);
         }
-        if watch {
-            command.args(["--watch".to_string(), WATCH_SECS.to_string()]);
+        match after_sync {
+            AfterSync::Wait => {}
+            AfterSync::Watch => {
+                command.args(["--watch".to_string(), WATCH_SECS.to_string()]);
+            }
+            AfterSync::KeepOpen => {
+                command.args(self.keep_open_args);
+            }
         }
         command.args(self.extra_args);
         let stderr = File::create(&log).map_err(Error::io(&log))?;

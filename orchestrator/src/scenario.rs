@@ -4,6 +4,7 @@ use std::{
     fmt, fs,
     path::{Path, PathBuf},
     str::FromStr,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -12,11 +13,12 @@ use serde::{Deserialize, Serialize};
 use crate::{
     error::Error,
     fixture::Keys,
+    idle::{BLOCK_INTERVAL, Open},
     mitm::Mitm,
     node::{Bitcoind, Electrs},
     profile::{Chain, Expected, INCOMING_SAT, Incoming, Profile},
     report::Snapshot,
-    runner::{Client, Reached, Runner, State},
+    runner::{AfterSync, Client, Reached, Runner, State},
 };
 
 /// Blocks mined while the client is closed in `restart-blocks`.
@@ -38,10 +40,11 @@ pub enum Scenario {
     RestartNewtx,
     RestartGap,
     LiveIncoming,
+    LiveIdle,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 7] = [
+    pub const ALL: [Scenario; 8] = [
         Scenario::InitialEmpty,
         Scenario::InitialFunded,
         Scenario::RestartIdle,
@@ -49,6 +52,7 @@ impl Scenario {
         Scenario::RestartNewtx,
         Scenario::RestartGap,
         Scenario::LiveIncoming,
+        Scenario::LiveIdle,
     ];
 
     pub fn name(self) -> &'static str {
@@ -60,17 +64,29 @@ impl Scenario {
             Scenario::RestartNewtx => "restart-newtx",
             Scenario::RestartGap => "restart-gap",
             Scenario::LiveIncoming => "live-incoming",
+            Scenario::LiveIdle => "live-idle",
         }
     }
 
     /// `initial-empty` is the first sync of a wallet with no history and
     /// `initial-funded` the first sync of one with some, so each runs on its
-    /// kind of profile only.
+    /// kind of profile only. `live-idle` lasts real minutes, it runs on a
+    /// small and a large wallet only.
     pub fn applies_to(self, profile: Profile) -> bool {
         match self {
             Scenario::InitialEmpty => profile == Profile::Empty,
             Scenario::InitialFunded => profile != Profile::Empty,
+            Scenario::LiveIdle => matches!(profile, Profile::Small | Profile::Large),
             _ => true,
+        }
+    }
+
+    /// What the client does once it has reported its synced state.
+    fn after_sync(self) -> AfterSync {
+        match self {
+            Scenario::LiveIncoming => AfterSync::Watch,
+            Scenario::LiveIdle => AfterSync::KeepOpen,
+            _ => AfterSync::Wait,
         }
     }
 
@@ -160,6 +176,9 @@ pub struct Run {
     pub payment: Option<Payment>,
     pub states: Vec<State>,
     pub marks: Vec<Mark>,
+    /// `live-idle` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<Open>,
     pub report: Snapshot,
 }
 
@@ -168,6 +187,8 @@ pub struct Cell<'a> {
     pub runner: &'a Runner,
     pub scenario: Scenario,
     pub chain: &'a Chain,
+    /// How long `live-idle` keeps the wallet open after its sync.
+    pub open_for: Duration,
 }
 
 /// The server stack of one run, started on a fresh copy of the chain.
@@ -208,6 +229,7 @@ impl Cell<'_> {
             server.mine(self.chain, RESTART_BLOCKS)?;
         }
         let live = self.scenario == Scenario::LiveIncoming;
+        let idle = self.scenario == Scenario::LiveIdle;
         let paid_closed = self.scenario.paid_while_closed();
         if let Some(to) = paid_closed {
             self.chain.send_incoming(&server.bitcoind, to)?;
@@ -222,7 +244,7 @@ impl Cell<'_> {
             mitm.addr(),
             &datadir,
             Some(expected),
-            live,
+            self.scenario.after_sync(),
             measured.join("client.log"),
         )?;
         let synced = match paid_closed {
@@ -256,9 +278,24 @@ impl Cell<'_> {
             })?;
             payment = Some(Payment::of(&confirmed));
         }
-        mitm.wait_quiet()?;
+        let blocks = match &synced {
+            Some(synced) if idle => Some(self.keep_open(&mut server, synced.at)?),
+            _ => None,
+        };
+        // A client kept open may never go quiet: the run ends after
+        // `open_for` instead.
+        if !idle {
+            mitm.wait_quiet()?;
+        }
         let report = mitm.stop()?;
         let states = client.stop()?;
+        let trace = measured.join("trace.jsonl");
+        let open = match (blocks, synced_secs) {
+            (Some(blocks), Some(synced_secs)) => {
+                Some(Open::read(&trace, synced_secs, self.open_for, blocks)?)
+            }
+            _ => None,
+        };
         let run = Run {
             expected: self.chain.expected,
             sync_ms: synced_secs
@@ -267,9 +304,26 @@ impl Cell<'_> {
             payment,
             states,
             marks,
+            open,
             report,
         };
-        Ok((run, measured.join("trace.jsonl")))
+        Ok((run, trace))
+    }
+
+    /// Keeps the client open for [`Cell::open_for`] after `synced`, mining
+    /// one empty block every [`BLOCK_INTERVAL`]. Returns when each block was
+    /// mined, in seconds after `synced`.
+    fn keep_open(&self, server: &mut Server, synced: Instant) -> Result<Vec<f64>, Error> {
+        let mut blocks = Vec::new();
+        let mut next = BLOCK_INTERVAL;
+        while next < self.open_for {
+            thread::sleep((synced + next).saturating_duration_since(Instant::now()));
+            blocks.push(synced.elapsed().as_secs_f64());
+            server.mine(self.chain, 1)?;
+            next += BLOCK_INTERVAL;
+        }
+        thread::sleep((synced + self.open_for).saturating_duration_since(Instant::now()));
+        Ok(blocks)
     }
 
     /// Milliseconds from the first connection the proxy accepted to
@@ -297,7 +351,7 @@ impl Cell<'_> {
             mitm.addr(),
             datadir,
             Some(balance),
-            false,
+            AfterSync::Wait,
             dir.join("client.log"),
         )?;
         client.wait_state("the funded balance", |s| s.balance == balance)?;
