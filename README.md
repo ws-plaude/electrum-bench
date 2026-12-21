@@ -11,18 +11,20 @@ BlueWallet. Liana is left out, it syncs through bdk_electrum.
 ## Where bwk stands
 
 On the main track (no header or proof validation where a client can turn it
-off), bwk has the lowest bytes down, round-trips and sync time in all 24 cells
-(7 scenarios over 4 wallet sizes). On bytes up and calls it is the lowest in
-20 and 17 cells, and in the others within 583 bytes (9%) and 10 calls (6%) of
-the lowest. bdk is left out of the restart scenarios in that comparison: its
+off), bwk has the lowest bytes down, round-trips and sync time in all 26 cells
+(8 scenarios over 1 to 4 wallet sizes). On bytes up and calls it is the lowest
+in 22 and 19 cells, and in the others within 583 bytes (9%) and 10 calls (6%)
+of the lowest. Kept open, it costs the least of all clients on both wallet
+sizes of `live-idle`: a ping a minute and nothing per empty block, about 5 kB
+an hour. bdk is left out of the restart scenarios in that comparison: its
 reopen sync skips the gap past the addresses it handed out and misses
 payments there, see `restart-gap`. The standing tables at the top of
 [REPORT.md](REPORT.md) are generated from the results.
 
 On the headers track (bwk with its header scanner against Electrum), bwk has
-the lowest bytes up, round-trips and sync time in all 24 cells, and on bytes
-down and calls is the lowest in 18 cells and within 3% and 2% of Electrum in
-the others.
+the lowest bytes up, round-trips and sync time in all 26 cells, and on bytes
+down and calls is the lowest in 20 cells and within 3% and 2% of Electrum in
+the others. Kept open, it costs about a tenth of what Electrum does.
 
 Everything is pinned by the flake, so the same revision gives the same bytes
 and calls on any machine. The published numbers are in [REPORT.md](REPORT.md),
@@ -49,12 +51,17 @@ nix run .#bench -- --track headers --all
 # one cell, or any subset: each of --client, --scenario and --profile can be repeated
 nix run .#bench -- --client bwk --scenario restart-idle --profile medium
 
+# the wallet kept open 10 minutes, every client of both tracks, once per cell
+nix run .#bench -- --scenario live-idle --repeat 1
+nix run .#bench -- --track headers --scenario live-idle --repeat 1
+
 # REPORT.md and results/<rev>/summary.csv from the results of this revision
 nix run .#bench -- report
 ```
 
 `nix run .#bench -- --help` lists every option. `--repeat <n>` changes the
-number of runs per cell, `--results <dir>` where they go.
+number of runs per cell, `--results <dir>` where they go, `--idle-secs <n>`
+how long `live-idle` keeps the wallet open.
 
 `nix develop` gives a shell with bitcoind, electrs, bwk-mitm, the Electrum
 runner and a Rust toolchain, for working on the orchestrator.
@@ -69,6 +76,7 @@ results/<rev>/
   versions.json      version of every pinned piece
   fixture.json       the watched key in every form a client imports
   summary.csv        one row per run, written by `report`
+  charts/            the live-idle charts, written by `report`
   <track>/<server>/
     matrix.json      run date and repeats
     <client>/<scenario>/<profile>/
@@ -134,3 +142,5 @@ minutes on each of `empty`, `small` and `medium` and 25 on `large`; the
 default 5 repeats take 4 to 5 hours. The headers track has two clients and
 takes about a quarter of that. A client that misses a payment costs up to a
 minute more per run, see [METHODOLOGY.md](METHODOLOGY.md#missed-payments).
+`live-idle` runs in real time: its cells run in parallel with the rest, each
+repeat about 11 minutes; a pass of both tracks at 1 repeat took 12 minutes.
