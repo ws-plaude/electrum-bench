@@ -474,9 +474,98 @@ fn render_notes(out: &mut String, results: &Results) {
     out.push('\n');
 }
 
+/// A measure of the standing table: its label and how to read it from a run.
+type StandingMeasure = (&'static str, fn(&Measure) -> Option<u64>);
+
+const STANDING_MEASURES: [StandingMeasure; 5] = [
+    ("bytes up", |m| Some(m.wire.bytes_up)),
+    ("bytes down", |m| Some(m.wire.bytes_down)),
+    ("calls", |m| Some(m.wire.calls)),
+    ("round-trips", |m| Some(m.wire.round_trips)),
+    ("sync ms", |m| m.sync_ms),
+];
+
+fn median(mut values: Vec<u64>) -> Option<u64> {
+    values.sort_unstable();
+    values.get(values.len() / 2).copied()
+}
+
+/// Whether `runner` takes part in the comparison of `cell`'s scenario: a
+/// client with a reopen caveat is left out of the scenarios that reopen a
+/// wallet, where its numbers come from syncing less than the others.
+fn compared(runner: &Runner, scenario: Scenario) -> bool {
+    !(scenario.reopens() && runner.reopen_caveat.is_some())
+}
+
+/// Per client and measure: in how many cells it is the lowest, and how far
+/// behind the lowest it is in the others.
+fn render_standing(out: &mut String, track: &TrackResults) {
+    out.push_str(&format!("## {} track: standing\n\n", track.track));
+    out.push_str(
+        "For each client and measure, the cells (scenario and profile) where its median is \
+         the lowest of all clients, or tied, out of the cells it is compared in, then its \
+         largest gap to the lowest where it is behind. A client whose reopen sync skips \
+         addresses the others check (see the `note` of the totals) is left out of the \
+         scenarios that reopen a wallet, on both sides of the comparison. Generated from \
+         the results like the rest of this report.\n\n",
+    );
+    let runners = track.runners();
+    let mut rows = Vec::new();
+    for runner in &runners {
+        let mut row = vec![runner.name.to_string()];
+        for (_, read) in STANDING_MEASURES {
+            let (mut cells, mut best, mut worst_abs, mut worst_ratio) = (0, 0, 0u64, 1.0f64);
+            for scenario in Scenario::ALL {
+                for profile in Profile::ALL {
+                    let medians: Vec<(&str, u64)> = runners
+                        .iter()
+                        .filter(|r| compared(r, scenario))
+                        .filter_map(|r| {
+                            let cell = track.cell(r, scenario, profile)?;
+                            let Outcome::Runs(runs) = &cell.outcome else {
+                                return None;
+                            };
+                            let values = runs.iter().filter_map(|run| read(&run.measure()));
+                            Some((r.name, median(values.collect())?))
+                        })
+                        .collect();
+                    let Some(&(_, own)) = medians.iter().find(|(name, _)| *name == runner.name)
+                    else {
+                        continue;
+                    };
+                    let lowest = medians.iter().map(|(_, v)| *v).min().unwrap_or(own);
+                    cells += 1;
+                    if own <= lowest {
+                        best += 1;
+                    } else {
+                        worst_abs = worst_abs.max(own - lowest);
+                        worst_ratio = worst_ratio.max(own as f64 / lowest.max(1) as f64);
+                    }
+                }
+            }
+            row.push(if cells == best {
+                format!("{best}/{cells}")
+            } else {
+                format!(
+                    "{best}/{cells}, at most +{} (+{:.0}%)",
+                    num(worst_abs),
+                    (worst_ratio - 1.0) * 100.0
+                )
+            });
+        }
+        rows.push(row);
+    }
+    let mut headers = vec!["client"];
+    headers.extend(STANDING_MEASURES.iter().map(|(label, _)| *label));
+    table(out, &headers, &rows);
+}
+
 pub fn render(results: &Results) -> String {
     let mut out = String::new();
     render_header(&mut out, results);
+    for track in &results.tracks {
+        render_standing(&mut out, track);
+    }
     for track in &results.tracks {
         render_totals(&mut out, track);
     }
