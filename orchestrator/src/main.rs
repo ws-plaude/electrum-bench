@@ -57,7 +57,7 @@ OPTIONS:
     --results <dir>          where results are written (default: results)
     -h, --help               print this help
 
-CLIENTS:     main: bwk, electrum, bdk, gdk, sparrow
+CLIENTS:     main: bwk, electrum, bdk, gdk, sparrow, bluewallet
              headers: bwk-headers, electrum
 SCENARIOS:   initial-empty, initial-funded, restart-idle, restart-blocks,
              restart-newtx, live-incoming

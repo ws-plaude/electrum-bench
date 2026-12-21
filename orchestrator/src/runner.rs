@@ -149,6 +149,18 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
     },
+    Runner {
+        name: "bluewallet",
+        tracks: &[Track::Main],
+        program: "bench-bluewallet",
+        descriptor: |keys| &keys.vpub,
+        extra_args: &[],
+        setup: None,
+        unsupported: &[Unsupported {
+            scenario: Scenario::LiveIncoming,
+            reason: "no live detection: the app only syncs on launch, pull-to-refresh or its own push notifications",
+        }],
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
