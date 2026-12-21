@@ -6,6 +6,7 @@
   electrs,
   bwk-mitm,
   workspace,
+  bench-electrum,
   rev,
 }:
 # The orchestrator with every program it drives on its PATH, and the flake
@@ -19,6 +20,7 @@ runCommand "electrum-bench" { nativeBuildInputs = [ makeWrapper ]; } ''
         electrs
         bwk-mitm
         workspace
+        bench-electrum
       ]
     }
 ''

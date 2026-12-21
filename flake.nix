@@ -21,11 +21,13 @@
       rev = self.shortRev or self.dirtyShortRev;
       bwkMitm = pkgs: pkgs.callPackage ./nix/bwk-mitm.nix { inherit bwk; };
       workspace = pkgs: pkgs.callPackage ./nix/workspace.nix { };
+      benchElectrum = pkgs: pkgs.callPackage ./nix/electrum.nix { };
       bench =
         pkgs:
         pkgs.callPackage ./nix/bench.nix {
           bwk-mitm = bwkMitm pkgs;
           workspace = workspace pkgs;
+          bench-electrum = benchElectrum pkgs;
           inherit rev;
         };
     in
@@ -33,6 +35,7 @@
       packages = forAllSystems (pkgs: {
         bwk-mitm = bwkMitm pkgs;
         workspace = workspace pkgs;
+        bench-electrum = benchElectrum pkgs;
         bench = bench pkgs;
         default = bench pkgs;
       });
@@ -50,6 +53,7 @@
             bitcoind
             electrs
             (bwkMitm pkgs)
+            (benchElectrum pkgs)
             cargo
             rustc
             clippy
