@@ -1,0 +1,47 @@
+diff --git a/src/backend/electrum/client.cpp b/src/backend/electrum/client.cpp
+--- a/src/backend/electrum/client.cpp
++++ b/src/backend/electrum/client.cpp
+@@ -526,11 +526,13 @@ void ElectrumClient::stop() {
+ }
+ 
+ void ElectrumClient::enqueue_message(const std::string& jsonrpc_request) {
+-  bool write_in_progress = !request_queue_.empty();
+-  request_queue_.push_back(jsonrpc_request);
+-  if (!write_in_progress) {
+-    socket_write();
+-  }
++  io_service_.post([this, jsonrpc_request] {
++    bool write_in_progress = !request_queue_.empty();
++    request_queue_.push_back(jsonrpc_request);
++    if (!write_in_progress) {
++      socket_write();
++    }
++  });
+ }
+ 
+ void ElectrumClient::socket_connect() {
+diff --git a/src/nunchukimpl.cpp b/src/nunchukimpl.cpp
+--- a/src/nunchukimpl.cpp
++++ b/src/nunchukimpl.cpp
+@@ -115,9 +115,10 @@ NunchukImpl::NunchukImpl(const AppSettings& appsettings,
+   std::fill(estimate_fee_cached_value_,
+             estimate_fee_cached_value_ + ESTIMATE_FEE_CACHE_SIZE, 0);
+   synchronizer_ = MakeSynchronizer(app_settings_, account_);
+-  synchronizer_->Run();
+-  liquid_synchronizer_ = MakeLiquidSynchronizer(app_settings_, account_);
+-  liquid_synchronizer_->Run();
++  if (!app_settings_.get_liquid_servers().empty()) {
++    liquid_synchronizer_ = MakeLiquidSynchronizer(app_settings_, account_);
++    liquid_synchronizer_->Run();
++  }
+ }
+ Nunchuk::~Nunchuk() = default;
+ NunchukImpl::~NunchukImpl() {
+@@ -2646,6 +2647,7 @@ void NunchukImpl::AddBlockchainConnectionListener(
+   if (liquid_synchronizer_) {
+     liquid_synchronizer_->AddBlockchainConnectionListener(listener);
+   }
++  synchronizer_->Run();
+ }
+ 
+ void NunchukImpl::AddStorageUpdateListener(std::function<void()> listener) {

@@ -34,6 +34,23 @@
         "type": "github"
       }
     },
+    "libnunchuk": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797298235,
+        "narHash": "sha256-3UKFohnP0wYFV0ZqKnonqB9bGTcMBkFA1wPj7eU6ORE=",
+        "owner": "nunchuk-io",
+        "repo": "libnunchuk",
+        "rev": "00126edbf80fe2e6ba514c9436816707c476c410",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nunchuk-io",
+        "repo": "libnunchuk",
+        "rev": "00126edbf80fe2e6ba514c9436816707c476c410",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1796208495,
@@ -54,6 +71,7 @@
       "inputs": {
         "bluewallet": "bluewallet",
         "bwk": "bwk",
+        "libnunchuk": "libnunchuk",
         "nixpkgs": "nixpkgs"
       }
     }

@@ -12,6 +12,10 @@
       url = "github:BlueWallet/BlueWallet/19fe79e00f60efa676c365dd4bfd5927f7c0afcd";
       flake = false;
     };
+    libnunchuk = {
+      url = "github:nunchuk-io/libnunchuk/00126edbf80fe2e6ba514c9436816707c476c410";
+      flake = false;
+    };
   };
 
   outputs =
@@ -20,6 +24,7 @@
       nixpkgs,
       bwk,
       bluewallet,
+      libnunchuk,
     }:
     let
       systems = [
@@ -35,6 +40,7 @@
       benchGdk = pkgs: pkgs.callPackage ./nix/gdk.nix { };
       sparrowRunner = pkgs: pkgs.callPackage ./nix/sparrow.nix { };
       benchBluewallet = pkgs: pkgs.callPackage ./nix/bluewallet.nix { inherit bluewallet; };
+      benchNunchuk = pkgs: pkgs.callPackage ./nix/nunchuk.nix { inherit libnunchuk; };
       bench =
         pkgs:
         pkgs.callPackage ./nix/bench.nix {
@@ -45,6 +51,7 @@
           bench-gdk = benchGdk pkgs;
           sparrow-runner = sparrowRunner pkgs;
           bench-bluewallet = benchBluewallet pkgs;
+          bench-nunchuk = benchNunchuk pkgs;
           inherit rev;
         };
     in
@@ -56,6 +63,7 @@
         bench-bdk = benchBdk pkgs;
         sparrow-runner = sparrowRunner pkgs;
         bench-bluewallet = benchBluewallet pkgs;
+        bench-nunchuk = benchNunchuk pkgs;
         bench = bench pkgs;
         default = bench pkgs;
       });
