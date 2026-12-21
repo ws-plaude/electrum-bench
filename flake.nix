@@ -41,6 +41,27 @@
       sparrowRunner = pkgs: pkgs.callPackage ./nix/sparrow.nix { };
       benchBluewallet = pkgs: pkgs.callPackage ./nix/bluewallet.nix { inherit bluewallet; };
       benchNunchuk = pkgs: pkgs.callPackage ./nix/nunchuk.nix { inherit libnunchuk; };
+      bdkLock = (builtins.fromTOML (builtins.readFile ./bench-bdk/Cargo.lock)).package;
+      bdkCrate = name: (nixpkgs.lib.findFirst (p: p.name == name) null bdkLock).version;
+      # Every piece a result depends on, copied next to the results.
+      versions =
+        pkgs:
+        pkgs.writeText "versions.json" (
+          builtins.toJSON {
+            nixpkgs = nixpkgs.rev;
+            bitcoind = pkgs.bitcoind.version;
+            electrs = pkgs.electrs.version;
+            bwk = "${bwk.rev} (bwk-bitcoin/bwk PR #190, based on bfa87e38)";
+            bdk_wallet = bdkCrate "bdk_wallet";
+            bdk_electrum = bdkCrate "bdk_electrum";
+            electrum-client = bdkCrate "electrum-client";
+            electrum = pkgs.electrum.version;
+            sparrow = pkgs.sparrow.version;
+            green_gdk = (benchGdk pkgs).version;
+            bluewallet = "${(benchBluewallet pkgs).version} (${bluewallet.rev})";
+            libnunchuk = libnunchuk.rev;
+          }
+        );
       bench =
         pkgs:
         pkgs.callPackage ./nix/bench.nix {
@@ -52,6 +73,7 @@
           sparrow-runner = sparrowRunner pkgs;
           bench-bluewallet = benchBluewallet pkgs;
           bench-nunchuk = benchNunchuk pkgs;
+          versions = versions pkgs;
           inherit rev;
         };
     in
@@ -90,6 +112,7 @@
             openssl
           ];
           ELECTRUM_BENCH_REV = rev;
+          ELECTRUM_BENCH_VERSIONS = versions pkgs;
           # Runners built by cargo, for `cargo run -p orchestrator`.
           shellHook = ''
             export PATH="$PWD/target/debug:$PATH"

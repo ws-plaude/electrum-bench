@@ -14,12 +14,14 @@
   bench-bluewallet,
   bench-nunchuk,
   rev,
+  versions,
 }:
-# The orchestrator with every program it drives on its PATH, and the flake
-# revision its results are filed under.
+# The orchestrator with every program it drives on its PATH, the flake
+# revision its results are filed under and the versions they are measured on.
 runCommand "electrum-bench" { nativeBuildInputs = [ makeWrapper ]; } ''
   makeWrapper ${workspace}/bin/electrum-bench $out/bin/electrum-bench \
     --set ELECTRUM_BENCH_REV ${rev} \
+    --set ELECTRUM_BENCH_VERSIONS ${versions} \
     --prefix PATH : ${
       lib.makeBinPath (
         [

@@ -102,5 +102,6 @@ writeShellApplication {
     coreutils
   ];
   runtimeEnv.BLUEWALLET_DIR = tree;
+  passthru = { inherit version; };
   text = builtins.readFile ../runners/bluewallet/bench-bluewallet.sh;
 }

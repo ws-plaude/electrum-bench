@@ -26,6 +26,7 @@ writeShellApplication {
     export LD_LIBRARY_PATH=${stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     exec ${python}/bin/python3 -I ${../runners/gdk/bench_gdk.py} "$@"
   '';
+  passthru = { inherit version; };
   # GDK ships no Linux wheel for other architectures.
   meta.platforms = [ "x86_64-linux" ];
 }
