@@ -140,6 +140,15 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
     },
+    Runner {
+        name: "sparrow",
+        tracks: &[Track::Main],
+        program: "sparrow-runner",
+        descriptor: |keys| &keys.multipath,
+        extra_args: &[],
+        setup: None,
+        unsupported: &[],
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
