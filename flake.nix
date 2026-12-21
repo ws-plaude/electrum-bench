@@ -24,6 +24,7 @@
       benchElectrum = pkgs: pkgs.callPackage ./nix/electrum.nix { };
       benchBdk = pkgs: pkgs.callPackage ./nix/bdk.nix { };
       benchGdk = pkgs: pkgs.callPackage ./nix/gdk.nix { };
+      sparrowRunner = pkgs: pkgs.callPackage ./nix/sparrow.nix { };
       bench =
         pkgs:
         pkgs.callPackage ./nix/bench.nix {
@@ -41,6 +42,7 @@
         workspace = workspace pkgs;
         bench-electrum = benchElectrum pkgs;
         bench-bdk = benchBdk pkgs;
+        sparrow-runner = sparrowRunner pkgs;
         bench = bench pkgs;
         default = bench pkgs;
       });
