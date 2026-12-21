@@ -8,10 +8,19 @@
       url = "github:ws-plaude/bwk/a6d09a70a4981571bca5bb59c9008b9ed0b7b786";
       flake = false;
     };
+    bluewallet = {
+      url = "github:BlueWallet/BlueWallet/19fe79e00f60efa676c365dd4bfd5927f7c0afcd";
+      flake = false;
+    };
   };
 
   outputs =
-    { self, nixpkgs, bwk }:
+    {
+      self,
+      nixpkgs,
+      bwk,
+      bluewallet,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -25,6 +34,7 @@
       benchBdk = pkgs: pkgs.callPackage ./nix/bdk.nix { };
       benchGdk = pkgs: pkgs.callPackage ./nix/gdk.nix { };
       sparrowRunner = pkgs: pkgs.callPackage ./nix/sparrow.nix { };
+      benchBluewallet = pkgs: pkgs.callPackage ./nix/bluewallet.nix { inherit bluewallet; };
       bench =
         pkgs:
         pkgs.callPackage ./nix/bench.nix {
@@ -34,6 +44,7 @@
           bench-bdk = benchBdk pkgs;
           bench-gdk = benchGdk pkgs;
           sparrow-runner = sparrowRunner pkgs;
+          bench-bluewallet = benchBluewallet pkgs;
           inherit rev;
         };
     in
@@ -44,6 +55,7 @@
         bench-electrum = benchElectrum pkgs;
         bench-bdk = benchBdk pkgs;
         sparrow-runner = sparrowRunner pkgs;
+        bench-bluewallet = benchBluewallet pkgs;
         bench = bench pkgs;
         default = bench pkgs;
       });

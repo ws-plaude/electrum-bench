@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "bluewallet": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797836418,
+        "narHash": "sha256-1HnAY4w1KC7/TuUfuU0U/MFNzadF8lAMJfuB7G8HKWE=",
+        "owner": "BlueWallet",
+        "repo": "BlueWallet",
+        "rev": "19fe79e00f60efa676c365dd4bfd5927f7c0afcd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "BlueWallet",
+        "repo": "BlueWallet",
+        "rev": "19fe79e00f60efa676c365dd4bfd5927f7c0afcd",
+        "type": "github"
+      }
+    },
     "bwk": {
       "flake": false,
       "locked": {
@@ -35,6 +52,7 @@
     },
     "root": {
       "inputs": {
+        "bluewallet": "bluewallet",
         "bwk": "bwk",
         "nixpkgs": "nixpkgs"
       }
