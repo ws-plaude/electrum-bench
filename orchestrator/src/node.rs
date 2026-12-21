@@ -23,6 +23,9 @@ const ELECTRUM_READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// How often electrs polls bitcoind for new blocks and mempool txs, down
 /// from its default of 10 s, so an incoming tx shows up within a second.
 const ELECTRS_WAIT_SECS: u64 = 1;
+/// Starts of a daemon on ports another run took between their pick and
+/// their bind.
+const PORT_ATTEMPTS: usize = 5;
 
 /// Picks `N` distinct ports the OS reports free right now. They are all
 /// held until the last one is picked, so the OS cannot hand one out twice.
@@ -168,6 +171,11 @@ impl Bitcoind {
     /// Starts a regtest bitcoind on `datadir`, empty or holding a chain.
     pub fn start(datadir: &Path) -> Result<Self, Error> {
         fs::create_dir_all(datadir).map_err(Error::io(datadir))?;
+        let log = datadir.join("bitcoind.log");
+        retry_port_taken(&log, || Self::start_once(datadir, &log))
+    }
+
+    fn start_once(datadir: &Path, log: &Path) -> Result<Self, Error> {
         let [rpc_port] = free_ports()?;
         let mut command = Command::new("bitcoind");
         command.args([
@@ -186,7 +194,7 @@ impl Bitcoind {
             "-printtoconsole=1".to_string(),
             "-nodebuglogfile".to_string(),
         ]);
-        let mut daemon = Daemon::spawn(&mut command, datadir.join("bitcoind.log"))?;
+        let mut daemon = Daemon::spawn(&mut command, log.to_path_buf())?;
 
         let cookie_path = datadir.join("regtest").join(".cookie");
         let cookie = wait::until("the bitcoind cookie", START_TIMEOUT, || {
@@ -245,25 +253,31 @@ impl Electrs {
     /// and panics.
     pub fn index(dir: &Path, bitcoind: &Bitcoind) -> Result<(), Error> {
         fs::create_dir_all(dir).map_err(Error::io(dir))?;
-        let [port, monitoring_port] = free_ports()?;
-        Daemon::spawn(
-            electrs_command(dir, bitcoind, port, monitoring_port).arg("--sync-once"),
-            dir.join("electrs-sync.log"),
-        )?
-        .wait_success(START_TIMEOUT)
+        let log = dir.join("electrs-sync.log");
+        retry_port_taken(&log, || {
+            let [port, monitoring_port] = free_ports()?;
+            Daemon::spawn(
+                electrs_command(dir, bitcoind, port, monitoring_port).arg("--sync-once"),
+                log.clone(),
+            )?
+            .wait_success(START_TIMEOUT)
+        })
     }
 
     /// Starts electrs on the index in `dir`, built by [`Electrs::index`],
     /// serving `bitcoind`, and waits until it serves the tip.
     pub fn start(dir: &Path, bitcoind: &Bitcoind) -> Result<Self, Error> {
-        let [port, monitoring_port] = free_ports()?;
-        let daemon = Daemon::spawn(
-            &mut electrs_command(dir, bitcoind, port, monitoring_port),
-            dir.join("electrs.log"),
-        )?;
-        let mut electrs = Self { daemon, port };
-        electrs.wait_synced(bitcoind)?;
-        Ok(electrs)
+        let log = dir.join("electrs.log");
+        retry_port_taken(&log, || {
+            let [port, monitoring_port] = free_ports()?;
+            let daemon = Daemon::spawn(
+                &mut electrs_command(dir, bitcoind, port, monitoring_port),
+                log.clone(),
+            )?;
+            let mut electrs = Self { daemon, port };
+            electrs.wait_synced(bitcoind)?;
+            Ok(electrs)
+        })
     }
 
     pub fn addr(&self) -> String {
@@ -317,4 +331,27 @@ fn electrum_tip(addr: &str) -> Option<u64> {
     BufReader::new(stream).read_line(&mut line).ok()?;
     let answer: Value = serde_json::from_str(&line).ok()?;
     answer["result"]["height"].as_u64()
+}
+
+/// Runs `start` again, on fresh ports, while its daemon exits on a port it
+/// could not bind: free when picked, a port can be taken by another run
+/// before the daemon binds it.
+fn retry_port_taken<T>(
+    log: &Path,
+    mut start: impl FnMut() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let mut attempt = 1;
+    loop {
+        match start() {
+            Err(Error::Exited { .. }) if attempt < PORT_ATTEMPTS && port_taken(log) => {
+                attempt += 1;
+            }
+            started => return started,
+        }
+    }
+}
+
+fn port_taken(log: &Path) -> bool {
+    fs::read_to_string(log)
+        .is_ok_and(|log| log.contains("Address already in use") || log.contains("Unable to bind"))
 }
