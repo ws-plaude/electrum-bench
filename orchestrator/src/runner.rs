@@ -161,6 +161,15 @@ pub const RUNNERS: &[Runner] = &[
             reason: "no live detection: the app only syncs on launch, pull-to-refresh or its own push notifications",
         }],
     },
+    Runner {
+        name: "nunchuk",
+        tracks: &[Track::Main],
+        program: "bench-nunchuk",
+        descriptor: |keys| &keys.multipath,
+        extra_args: &[],
+        setup: None,
+        unsupported: &[],
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
