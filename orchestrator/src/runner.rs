@@ -1,14 +1,14 @@
 //! Client runners and the contract they all follow:
 //!
 //! `<program> --descriptor <d> --server <host:port> --datadir <dir>
-//! [--expect-balance <sat>] [--watch <secs>] <extra args>`
+//! <extra args>`
 //!
-//! A runner opens or creates its wallet in `datadir` and syncs. Once synced,
-//! with the expected confirmed balance when one is given, it prints one JSON
-//! line `{"balance", "tx_count", "elapsed_ms"}`, `balance` being the confirmed
-//! balance and `tx_count` counting mempool txs too. Under `--watch` it then
-//! prints a new line on every change of that state. It exits once its stdin
-//! is closed, so the traffic after its done line is still counted.
+//! A runner opens or creates its wallet in `datadir` and syncs. It prints one
+//! JSON line `{"balance", "tx_count", "elapsed_ms"}` once its client reports
+//! a synced state, then one on every change of that state, `balance` being
+//! the confirmed balance and `tx_count` counting mempool txs too. It exits
+//! once its stdin is closed. The orchestrator, not the runner, decides when
+//! the sync is over, from the proxy's trace.
 
 use std::{
     fmt,
@@ -20,14 +20,13 @@ use std::{
     str::FromStr,
     sync::mpsc::{self, RecvTimeoutError},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{error::Error, fixture::Keys, scenario::Scenario, wait};
 
-const STATE_TIMEOUT: Duration = Duration::from_secs(600);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Upper bound of a `--watch` run, the orchestrator closes it earlier.
 const WATCH_SECS: u64 = 3600;
@@ -75,25 +74,26 @@ impl FromStr for Track {
 /// Prepares a client's fresh datadir.
 pub type Setup = fn(&Path) -> Result<(), Error>;
 
-/// What a client does once it has reported its synced state.
+/// What a client does once it has synced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AfterSync {
-    /// Stays connected, prints nothing more.
+    /// Stays connected.
     Wait,
-    /// `--watch`: prints every change of its state.
+    /// Follows the incoming payment of `live-incoming`.
     Watch,
     /// Stays connected, kept synced as [`Runner::keep_open`] says.
     KeepOpen,
 }
 
-/// How a client is kept synced in `live-idle`.
+/// How a client stays synced once open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeepOpen {
     /// By the client itself.
     Own,
-    /// `--sync-every <secs>`: by the runner, on a timer, for a client that
-    /// leaves it to the app. Its open traffic follows the timer, not the
-    /// blocks.
+    /// By the runner, for a client that leaves it to the app: `--watch
+    /// <secs>` syncs again with a backoff in `live-incoming`, `--sync-every
+    /// <secs>` on a timer in `live-idle`, where its open traffic follows the
+    /// timer, not the blocks.
     SyncEvery(Duration),
 }
 
@@ -262,18 +262,12 @@ pub struct State {
     pub elapsed_ms: u64,
 }
 
-/// A state line and when the orchestrator read it.
-pub struct Reached {
-    pub state: State,
-    pub at: Instant,
-}
-
 /// A running client, see the module doc for its contract.
 pub struct Client {
     name: &'static str,
     child: Child,
     stdin: Option<ChildStdin>,
-    lines: mpsc::Receiver<(Instant, String)>,
+    lines: mpsc::Receiver<String>,
     log: PathBuf,
     pub states: Vec<State>,
 }
@@ -308,7 +302,6 @@ impl Runner {
         keys: &Keys,
         server: &str,
         datadir: &Path,
-        expect_balance: Option<u64>,
         after_sync: AfterSync,
         log: PathBuf,
     ) -> Result<Client, Error> {
@@ -317,20 +310,14 @@ impl Runner {
             .args(["--descriptor", (self.descriptor)(keys), "--server", server])
             .arg("--datadir")
             .arg(datadir);
-        if let Some(sat) = expect_balance {
-            command.args(["--expect-balance".to_string(), sat.to_string()]);
-        }
-        match after_sync {
-            AfterSync::Wait => {}
-            AfterSync::Watch => {
+        match (after_sync, self.keep_open) {
+            (AfterSync::Watch, KeepOpen::SyncEvery(_)) => {
                 command.args(["--watch".to_string(), WATCH_SECS.to_string()]);
             }
-            AfterSync::KeepOpen => match self.keep_open {
-                KeepOpen::Own => {}
-                KeepOpen::SyncEvery(interval) => {
-                    command.args(["--sync-every".to_string(), interval.as_secs().to_string()]);
-                }
-            },
+            (AfterSync::KeepOpen, KeepOpen::SyncEvery(interval)) => {
+                command.args(["--sync-every".to_string(), interval.as_secs().to_string()]);
+            }
+            _ => {}
         }
         command.args(self.extra_args);
         let stderr = File::create(&log).map_err(Error::io(&log))?;
@@ -349,7 +336,7 @@ impl Runner {
         let (sender, lines) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if sender.send((Instant::now(), line)).is_err() {
+                if sender.send(line).is_err() {
                     return;
                 }
             }
@@ -368,8 +355,8 @@ impl Runner {
 impl Client {
     /// Waits up to `timeout` for the next state line on the way to `what`,
     /// `None` when none came.
-    pub fn next_state(&mut self, what: &str, timeout: Duration) -> Result<Option<Reached>, Error> {
-        let (at, line) = match self.lines.recv_timeout(timeout) {
+    pub fn next_state(&mut self, what: &str, timeout: Duration) -> Result<Option<State>, Error> {
+        let line = match self.lines.recv_timeout(timeout) {
             Ok(received) => received,
             Err(RecvTimeoutError::Timeout) => return Ok(None),
             Err(RecvTimeoutError::Disconnected) => {
@@ -386,29 +373,7 @@ impl Client {
             source,
         })?;
         self.states.push(state);
-        Ok(Some(Reached { state, at }))
-    }
-
-    /// Waits for a state line matching `reached`, described by `what`.
-    pub fn wait_state(
-        &mut self,
-        what: &str,
-        reached: impl Fn(&State) -> bool,
-    ) -> Result<Reached, Error> {
-        let start = Instant::now();
-        loop {
-            let left = STATE_TIMEOUT.saturating_sub(start.elapsed());
-            match self.next_state(what, left)? {
-                Some(line) if reached(&line.state) => return Ok(line),
-                Some(_) => {}
-                None => {
-                    return Err(Error::Timeout {
-                        what: format!("{} to reach {what}", self.name),
-                        secs: STATE_TIMEOUT.as_secs(),
-                    });
-                }
-            }
-        }
+        Ok(Some(state))
     }
 
     /// Closes the client's stdin and waits for it to exit cleanly.

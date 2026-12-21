@@ -61,21 +61,12 @@ type Args = {
   host: string;
   port: string;
   datadir: string;
-  expectBalance?: number;
 };
 
 type State = {
   balance: number;
   tx_count: number;
 };
-
-function numberVar(name: string): number | undefined {
-  const value = process.env[name];
-  if (value === undefined) return undefined;
-  const n = Number(value);
-  if (!Number.isSafeInteger(n) || n < 0) throw new Error(`invalid ${name}: ${value}`);
-  return n;
-}
 
 function readArgs(): Args {
   const env = process.env;
@@ -88,7 +79,6 @@ function readArgs(): Args {
     host,
     port,
     datadir: env.BENCH_DATADIR,
-    expectBalance: numberVar('BENCH_EXPECT_BALANCE'),
   };
 }
 
@@ -157,9 +147,6 @@ it('bench', async () => {
   const state = stateOf(wallet);
   // A refresh has one final state: it is reported whatever its balance, the
   // orchestrator tells a missed payment from a match.
-  if (args.expectBalance !== undefined && args.expectBalance !== state.balance) {
-    fs.writeSync(2, `bench-bluewallet: synced balance ${state.balance}, expected ${args.expectBalance}\n`);
-  }
   fs.writeSync(1, JSON.stringify({ ...state, elapsed_ms: Date.now() - start }) + '\n');
 
   // The app has no live detection, the runner only waits for stdin to close.

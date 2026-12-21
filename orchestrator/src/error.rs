@@ -45,8 +45,12 @@ pub enum Error {
         line: String,
         source: serde_json::Error,
     },
-    #[error("{runner} printed its synced state before connecting to the proxy")]
-    SyncedOffline { runner: String },
+    #[error("{runner} synced a balance of {balance} sat, {expected} expected")]
+    WrongBalance {
+        runner: String,
+        balance: u64,
+        expected: u64,
+    },
     #[error("{runner} exited before reaching {what}, see {log}")]
     RunnerGone {
         runner: String,

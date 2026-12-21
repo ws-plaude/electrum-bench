@@ -30,10 +30,6 @@ def parse_args():
                    help="multipath descriptor, <0;1> for receive and change")
     p.add_argument("--server", required=True, help="host:port")
     p.add_argument("--datadir", required=True)
-    p.add_argument("--expect-balance", type=int,
-                   help="wait for this confirmed balance before reporting")
-    p.add_argument("--watch", type=float,
-                   help="keep reporting every state change for this long")
     a = p.parse_args()
     if a.descriptor.count(MULTIPATH) != 1:
         p.error(f"--descriptor must hold one {MULTIPATH}")
@@ -63,11 +59,6 @@ def read_state(session, subaccount):
 
 def wait_stdin(events):
     sys.stdin.buffer.read()
-    events.put(STOP)
-
-
-def wait_watch(events, secs):
-    time.sleep(secs)
     events.put(STOP)
 
 
@@ -116,16 +107,8 @@ def run(a):
         if not synced:
             continue
         current = read_state(session, pointer)
-        if reported is None:
-            report = (a.expect_balance is None
-                      or a.expect_balance == current.balance)
-        else:
-            report = a.watch is not None and current != reported
-        if not report:
+        if current == reported:
             continue
-        if reported is None and a.watch is not None:
-            threading.Thread(target=wait_watch, args=(events, a.watch),
-                             daemon=True).start()
         reported = current
         print(json.dumps({
             "balance": current.balance,

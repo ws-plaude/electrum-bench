@@ -7,10 +7,7 @@ usage() {
 bench-bluewallet - sync a BlueWallet watch-only wallet and report its state
 
 USAGE:
-    bench-bluewallet --descriptor <vpub> --server <host:port> --datadir <dir> [OPTIONS]
-
-OPTIONS:
-    --expect-balance <sat>   log when the synced confirmed balance is not this
+    bench-bluewallet --descriptor <vpub> --server <host:port> --datadir <dir>
 EOF
 }
 
@@ -24,7 +21,7 @@ while [ $# -gt 0 ]; do
       echo "bench-bluewallet: --watch is not supported: the app has no live detection, it only syncs on launch, pull-to-refresh or its own push notifications" >&2
       exit 2
       ;;
-    --descriptor | --server | --datadir | --expect-balance)
+    --descriptor | --server | --datadir)
       value="${2:?bench-bluewallet: $1 requires a value}"
       ;;
     *)
@@ -36,7 +33,6 @@ while [ $# -gt 0 ]; do
     --descriptor) export BENCH_DESCRIPTOR="$value" ;;
     --server) export BENCH_SERVER="$value" ;;
     --datadir) BENCH_DATADIR="$(realpath -m "$value")" && export BENCH_DATADIR ;;
-    --expect-balance) export BENCH_EXPECT_BALANCE="$value" ;;
   esac
   shift 2
 done

@@ -43,7 +43,6 @@ struct Args {
     change: Descriptor<DescriptorPublicKey>,
     url: String,
     datadir: PathBuf,
-    expect_balance: Option<u64>,
     watch: Option<Duration>,
     sync_every: Option<Duration>,
 }
@@ -58,7 +57,6 @@ The descriptor is a `<0;1>` multipath, split into the receive and the change
 descriptors of the wallet.
 
 OPTIONS:
-    --expect-balance <sat>   log when the synced confirmed balance is not this
     --watch <secs>           keep syncing, reporting every state change, this long
     --sync-every <secs>      then sync again every <secs>, reporting every state
                              change, until stdin closes
@@ -69,7 +67,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut descriptor = None;
     let mut server = None;
     let mut datadir = None;
-    let mut expect_balance = None;
     let mut watch = None;
     let mut sync_every = None;
 
@@ -85,13 +82,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--server" => server = Some(value()?),
             "--datadir" => datadir = Some(PathBuf::from(value()?)),
-            "--expect-balance" => {
-                let v = value()?;
-                expect_balance = Some(
-                    v.parse()
-                        .map_err(|_| format!("invalid --expect-balance: {v}"))?,
-                );
-            }
             "--watch" => {
                 let v = value()?;
                 let secs = v.parse().map_err(|_| format!("invalid --watch: {v}"))?;
@@ -123,7 +113,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         change,
         url: format!("tcp://{}", server.ok_or("--server is required")?),
         datadir: datadir.ok_or("--datadir is required")?,
-        expect_balance,
         watch,
         sync_every,
     })
@@ -341,14 +330,6 @@ fn run(args: Args) -> Result<(), String> {
     // A sync has one final state: it is reported whatever its balance, the
     // orchestrator tells a missed payment from a match.
     let synced = state(&wallet);
-    if let Some(expected) = args.expect_balance
-        && expected != synced.balance
-    {
-        eprintln!(
-            "bench-bdk: synced a balance of {} sat, {expected} expected",
-            synced.balance
-        );
-    }
     print_line(synced, start)?;
 
     match (args.watch, args.sync_every) {

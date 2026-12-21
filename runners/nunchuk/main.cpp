@@ -40,14 +40,7 @@ const char* const USAGE =
     "bench-nunchuk - sync a libnunchuk wallet and report its state\n"
     "\n"
     "USAGE:\n"
-    "    bench-nunchuk --descriptor <d> --server <host:port> --datadir <dir> "
-    "[OPTIONS]\n"
-    "\n"
-    "OPTIONS:\n"
-    "    --expect-balance <sat>   wait for this confirmed balance before "
-    "reporting\n"
-    "    --watch <secs>           keep reporting every state change for this "
-    "long\n";
+    "    bench-nunchuk --descriptor <d> --server <host:port> --datadir <dir>\n";
 // GetTransactionHistory pages, one page holds every tx of any profile.
 const int HISTORY_PAGE = 1000000;
 const auto BACKOFF_START = std::chrono::milliseconds(1);
@@ -57,8 +50,6 @@ struct Args {
   std::string descriptor;
   std::string server;
   std::string datadir;
-  std::optional<Amount> expect_balance;
-  std::optional<std::chrono::seconds> watch;
 };
 
 Args ParseArgs(int argc, char** argv) {
@@ -73,10 +64,6 @@ Args ParseArgs(int argc, char** argv) {
       args.server = "tcp://" + value;
     } else if (arg == "--datadir") {
       args.datadir = value;
-    } else if (arg == "--expect-balance") {
-      args.expect_balance = std::stoll(value);
-    } else if (arg == "--watch") {
-      args.watch = std::chrono::seconds(std::stoll(value));
     } else {
       throw std::invalid_argument("unknown argument: " + arg);
     }
@@ -88,7 +75,7 @@ Args ParseArgs(int argc, char** argv) {
   return args;
 }
 
-enum class Event { Online, TxUpdate, StdinClosed, WatchOver };
+enum class Event { Online, TxUpdate, StdinClosed };
 
 // Events from the libnunchuk threads and ours, handled on the main thread.
 class Events {
@@ -202,21 +189,11 @@ void Run(const Args& args) {
   std::optional<State> reported;
   for (;;) {
     State state = ReadState(*nu, wallet_id);
-    bool report = reported ? args.watch && *reported != state
-                           : !args.expect_balance ||
-                                 *args.expect_balance == state.balance;
-    if (report) {
-      if (!reported && args.watch) {
-        std::thread([events, watch = *args.watch] {
-          std::this_thread::sleep_for(watch);
-          events->Push(Event::WatchOver);
-        }).detach();
-      }
+    if (reported != state) {
       reported = state;
       Print(state, start);
     }
-    Event event = events->Pop();
-    if (event == Event::StdinClosed || event == Event::WatchOver) return;
+    if (events->Pop() == Event::StdinClosed) return;
   }
 }
 

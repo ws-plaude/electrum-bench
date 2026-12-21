@@ -49,8 +49,6 @@ def parse_args():
     parser.add_argument("--descriptor", required=True, help="the account vpub")
     parser.add_argument("--server", required=True, help="host:port, plaintext")
     parser.add_argument("--datadir", required=True)
-    parser.add_argument("--expect-balance", type=int)
-    parser.add_argument("--watch", type=int, metavar="SECS")
     return parser.parse_args()
 
 
@@ -172,27 +170,20 @@ def run(args):
     threading.Thread(target=wait_stdin_closed, args=(closed,), daemon=True).start()
     try:
         electrum.start(args.server)
-        report_states(electrum, args, start, closed)
+        report_states(electrum, start, closed)
         electrum.stop()
     finally:
         electrum.kill()
 
 
-def report_states(electrum, args, start, closed):
-    """Prints the first state matching the expected balance, then every
-    change of it under `--watch`, until stdin is closed."""
-    watch_end = None
+def report_states(electrum, start, closed):
+    """Prints the synchronized state on every change, until stdin is
+    closed."""
     reported = None
     backoff = Backoff()
     while not closed.is_set():
-        if watch_end is not None and time.monotonic() > watch_end:
-            break
         state = electrum.state()
-        if reported is None:
-            report = state is not None and args.expect_balance in (None, state[0])
-        else:
-            report = state is not None and state != reported
-        if not report:
+        if state is None or state == reported:
             backoff.snooze()
             continue
         reported = state
@@ -203,10 +194,6 @@ def report_states(electrum, args, start, closed):
             "elapsed_ms": int((time.monotonic() - start) * 1000),
         }
         print(json.dumps(line), flush=True)
-        if args.watch is None:
-            closed.wait()
-        elif watch_end is None:
-            watch_end = time.monotonic() + args.watch
 
 
 def main():

@@ -7,7 +7,6 @@ sparrow-runner - sync a watch-only Sparrow wallet and report its state
 
 USAGE:
     sparrow-runner --descriptor <d> --server <host:port> --datadir <dir>
-                   [--expect-balance <sat>] [--watch <secs>]
 EOF
 }
 
@@ -24,15 +23,11 @@ BACKOFF_MAX_MS=200
 descriptor=""
 server=""
 datadir=""
-expect_balance=""
-watch_secs=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --descriptor) descriptor="$2"; shift 2 ;;
         --server) server="$2"; shift 2 ;;
         --datadir) datadir="$2"; shift 2 ;;
-        --expect-balance) expect_balance="$2"; shift 2 ;;
-        --watch) watch_secs="$2"; shift 2 ;;
         -h | --help) usage; exit 0 ;;
         *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -185,9 +180,8 @@ print_state() {
         "${state% *}" "${state#* }" "$((at_ms - started_ms))"
 }
 
-# Waits until the history is loaded, with the expected balance when one is
-# given, and nothing has changed for QUIET_MS. Sets `state` and `changed_ms`.
-# Exits when stdin closes first: the orchestrator gave up on that balance.
+# Waits until the history is loaded and nothing has changed for QUIET_MS.
+# Sets `state` and `changed_ms`. Exits when stdin closes first.
 wait_synced() {
     local deadline=$(($(now_ms) + SYNC_TIMEOUT_S * 1000))
     local current lines last_lines=""
@@ -205,9 +199,7 @@ wait_synced() {
             last_lines="$lines"
             changed_ms=$(now_ms)
             backoff_reset
-        elif [ -n "$state" ] \
-            && { [ -z "$expect_balance" ] || [ "${state% *}" = "$expect_balance" ]; } \
-            && [ $(($(now_ms) - changed_ms)) -ge "$QUIET_MS" ]; then
+        elif [ -n "$state" ] && [ $(($(now_ms) - changed_ms)) -ge "$QUIET_MS" ]; then
             return 0
         fi
         backoff_snooze
@@ -216,12 +208,11 @@ wait_synced() {
 
 stdin_closed() { read -r -t 0 && ! read -r _; }
 
-# Prints a line on every state change until stdin closes or the watch ends.
+# Prints a line on every state change until stdin closes.
 watch() {
-    local deadline=$(($(now_ms) + watch_secs * 1000))
     local current
     backoff_reset
-    while ! stdin_closed && [ "$(now_ms)" -lt "$deadline" ]; do
+    while ! stdin_closed; do
         running || fail "sparrow exited while watching"
         current=$(read_state)
         if [ -n "$current" ] && [ "$current" != "$state" ]; then
@@ -268,9 +259,5 @@ keys Enter
 wait_screen 'Balance' "$SCREEN_TIMEOUT_S"
 wait_synced
 print_state "$state" "$changed_ms"
-if [ -n "$watch_secs" ]; then
-    watch
-else
-    cat >/dev/null
-fi
+watch
 quit

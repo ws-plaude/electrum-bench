@@ -9,18 +9,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{error::Error, report::Snapshot, wait};
+use crate::{error::Error, report::Snapshot, trace::Follower, wait};
 
 const LISTENING: &str = "bwk-mitm listening on ";
-/// The mitm moves no byte for this long: the client is done.
-pub const QUIET: Duration = Duration::from_secs(3);
-const QUIET_TIMEOUT: Duration = Duration::from_secs(120);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Mitm {
     child: Child,
     addr: String,
     report: PathBuf,
+    pub trace: PathBuf,
     started: Instant,
 }
 
@@ -30,12 +28,13 @@ impl Mitm {
     pub fn start(upstream: &str, dir: &Path) -> Result<Self, Error> {
         fs::create_dir_all(dir).map_err(Error::io(dir))?;
         let report = dir.join("report.json");
+        let trace = dir.join("trace.jsonl");
         let mut child = Command::new("bwk-mitm")
             .args(["--listen", "127.0.0.1:0", "--upstream", upstream])
             .args(["--format", "json", "--report"])
             .arg(&report)
             .arg("--trace")
-            .arg(dir.join("trace.jsonl"))
+            .arg(&trace)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
@@ -51,6 +50,7 @@ impl Mitm {
             child,
             addr,
             report,
+            trace,
             started,
         })
     }
@@ -64,28 +64,14 @@ impl Mitm {
         self.started.elapsed().as_secs_f64()
     }
 
-    /// `at` in seconds on the clock of [`Mitm::elapsed_secs`].
-    pub fn secs_at(&self, at: Instant) -> f64 {
-        at.duration_since(self.started).as_secs_f64()
+    /// `secs` on the clock of [`Mitm::elapsed_secs`] as an instant.
+    pub fn instant_at(&self, secs: f64) -> Instant {
+        self.started + Duration::from_secs_f64(secs)
     }
 
-    /// Waits until the proxy has moved no byte for [`QUIET`].
-    pub fn wait_quiet(&self) -> Result<(), Error> {
-        let mut activity = self.activity()?;
-        wait::until("bwk-mitm to go quiet", QUIET_TIMEOUT, || {
-            Ok((activity.idle()? >= QUIET).then_some(()))
-        })
-    }
-
-    /// Starts tracking when the proxy last moved a byte, from now.
-    pub fn activity(&self) -> Result<Activity, Error> {
-        let io_path = PathBuf::from(format!("/proc/{}/io", self.child.id()));
-        let last = io_counters(&io_path)?;
-        Ok(Activity {
-            io_path,
-            last,
-            changed: Instant::now(),
-        })
+    /// Follows the proxy's trace from its first element.
+    pub fn follow(&self) -> Result<Follower, Error> {
+        Follower::open(&self.trace)
     }
 
     /// Stops the proxy with SIGINT, as its README asks, and reads its report.
@@ -114,31 +100,6 @@ impl Mitm {
     }
 }
 
-/// When the proxy last moved a byte. Read from the process I/O counters: the
-/// trace file is buffered until shutdown, so its size says nothing while the
-/// proxy runs.
-pub struct Activity {
-    io_path: PathBuf,
-    last: (u64, u64),
-    changed: Instant,
-}
-
-impl Activity {
-    /// How long the proxy has moved no byte, or since the last [`Activity::reset`].
-    pub fn idle(&mut self) -> Result<Duration, Error> {
-        let now = io_counters(&self.io_path)?;
-        if now != self.last {
-            self.last = now;
-            self.changed = Instant::now();
-        }
-        Ok(self.changed.elapsed())
-    }
-
-    pub fn reset(&mut self) {
-        self.changed = Instant::now();
-    }
-}
-
 impl Drop for Mitm {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -159,19 +120,4 @@ fn listening_addr(stdout: ChildStdout) -> Result<String, Error> {
         .strip_prefix(LISTENING)
         .map(str::to_string)
         .ok_or(Error::MitmAddr(line))
-}
-
-/// `rchar` and `wchar` of a process: every byte it read or wrote, sockets
-/// included.
-fn io_counters(path: &Path) -> Result<(u64, u64), Error> {
-    let io = fs::read_to_string(path).map_err(Error::io(path))?;
-    let counter = |name: &str| {
-        io.lines()
-            .find_map(|l| l.strip_prefix(name))
-            .and_then(|v| v.trim().parse().ok())
-    };
-    match (counter("rchar:"), counter("wchar:")) {
-        (Some(read), Some(written)) => Ok((read, written)),
-        _ => Err(Error::io(path)(io::Error::other("no rchar/wchar"))),
-    }
 }

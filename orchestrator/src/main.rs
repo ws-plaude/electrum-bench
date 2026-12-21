@@ -15,6 +15,7 @@ mod runner;
 mod scenario;
 mod stats;
 mod summary;
+mod trace;
 mod wait;
 
 use std::{

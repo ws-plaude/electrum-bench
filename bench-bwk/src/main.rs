@@ -9,7 +9,7 @@ use std::{
     str::FromStr,
     sync::mpsc,
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use bwk::{
@@ -34,8 +34,6 @@ struct Args {
     host: String,
     port: u16,
     datadir: PathBuf,
-    expect_balance: Option<u64>,
-    watch: Option<Duration>,
     header_scanner: bool,
 }
 
@@ -46,8 +44,6 @@ USAGE:
     bench-bwk --descriptor <d> --server <host:port> --datadir <dir> [OPTIONS]
 
 OPTIONS:
-    --expect-balance <sat>   wait for this confirmed balance before reporting
-    --watch <secs>           keep reporting every state change for this long
     --header-scanner         validate headers and merkle proofs (off by default)
 "
 }
@@ -56,8 +52,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut descriptor = None;
     let mut server = None;
     let mut datadir = None;
-    let mut expect_balance = None;
-    let mut watch = None;
     let mut header_scanner = false;
 
     while let Some(arg) = args.next() {
@@ -71,18 +65,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--server" => server = Some(value()?),
             "--datadir" => datadir = Some(PathBuf::from(value()?)),
-            "--expect-balance" => {
-                let v = value()?;
-                expect_balance = Some(
-                    v.parse()
-                        .map_err(|_| format!("invalid --expect-balance: {v}"))?,
-                );
-            }
-            "--watch" => {
-                let v = value()?;
-                let secs = v.parse().map_err(|_| format!("invalid --watch: {v}"))?;
-                watch = Some(Duration::from_secs(secs));
-            }
             "--header-scanner" => header_scanner = true,
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -101,8 +83,6 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         host: host.to_string(),
         port,
         datadir: datadir.ok_or("--datadir is required")?,
-        expect_balance,
-        watch,
         header_scanner,
     })
 }
@@ -124,7 +104,6 @@ enum Event {
     Bwk(Notification),
     Scanned,
     StdinClosed,
-    WatchOver,
 }
 
 /// The account state once nothing it holds is still waiting on a proof: with
@@ -195,10 +174,9 @@ fn run(args: Args) -> Result<(), String> {
         events.clone(),
         |()| Event::Scanned,
     );
-    let events_cloned = events.clone();
     thread::spawn(move || {
         let _ = io::stdin().read_to_end(&mut Vec::new());
-        let _ = events_cloned.send(Event::StdinClosed);
+        let _ = events.send(Event::StdinClosed);
     });
 
     account.start_electrum();
@@ -218,7 +196,7 @@ fn run(args: Args) -> Result<(), String> {
             }
             Event::Bwk(_) => {}
             Event::Scanned => scanned = true,
-            Event::StdinClosed | Event::WatchOver => break,
+            Event::StdinClosed => break,
         }
         // Before the first response the state is the one read from disk.
         if !scanned {
@@ -227,21 +205,8 @@ fn run(args: Args) -> Result<(), String> {
         let Some(state) = settled_state(&account, args.header_scanner)? else {
             continue;
         };
-        let report = match reported {
-            None => args.expect_balance.is_none_or(|b| b == state.balance),
-            Some(last) => args.watch.is_some() && last != state,
-        };
-        if !report {
+        if reported == Some(state) {
             continue;
-        }
-        if reported.is_none()
-            && let Some(watch) = args.watch
-        {
-            let events_cloned = events.clone();
-            thread::spawn(move || {
-                thread::sleep(watch);
-                let _ = events_cloned.send(Event::WatchOver);
-            });
         }
         reported = Some(state);
         let line = Line {
