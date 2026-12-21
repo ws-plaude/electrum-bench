@@ -22,9 +22,9 @@ every form, and each run writes them to `results/<rev>/fixture.json`.
 | electrum | the account vpub |
 | bluewallet | the account vpub, turned into a zpub (same key, other version bytes) |
 
-Gap limit 20 everywhere it can be set, and it is the default of every client
-but one: Electrum keeps 20 on receive and 10 on change, and has no setting for
-the change one.
+Gap limit 20 on both chains for every client. It is the default of every
+client but Electrum, whose change gap defaults to 10: the runner sets it to 20
+through the wallet's `gap_limit_for_change` key.
 
 ## Funding profiles
 
@@ -228,8 +228,9 @@ backoff of 5 to 200 ms. Restart is a new daemon on the same datadir.
 
 - Always syncs the header chain and checks a merkle proof per tx, in both
   tracks: no setting turns it off.
-- Gap limit 20 on receive, 10 on change, so 30 script hashes on an empty
-  wallet, where every other client looks at 40 or more.
+- Gap limit 20 on receive and on change. Electrum's change default is 10;
+  the `restore` command has no option for it, so the runner writes
+  `gap_limit_for_change` into the wallet file before its first start.
 - `PaddedRSTransport` holds requests up to 1 s and pads each write with spaces
   to a power of two, at least 1024 bytes. The padding is counted in the bytes
   up of the element it trails, so a single call costs about 1 KB up and bytes

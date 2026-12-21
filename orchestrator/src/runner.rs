@@ -124,7 +124,7 @@ pub const RUNNERS: &[Runner] = &[
         extra_args: &[],
         setup: None,
         unsupported: &[],
-        note: "Syncs the header chain and checks a merkle proof per tx in both tracks, it cannot be turned off. Change gap limit 10. Pads each write to at least 1024 bytes and pings at random times.",
+        note: "Syncs the header chain and checks a merkle proof per tx in both tracks, it cannot be turned off. Pads each write to at least 1024 bytes and pings at random times.",
     },
     Runner {
         name: "bdk",

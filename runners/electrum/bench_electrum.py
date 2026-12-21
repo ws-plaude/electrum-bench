@@ -19,6 +19,7 @@ WALLET = "bench"
 DIR_NAME = "electrum"
 RPC_USER = "bench"
 RPC_PASSWORD = "bench"
+GAP_LIMIT = 20
 SAT_PER_BTC = Decimal(100_000_000)
 BACKOFF_START_SECS = 0.005
 BACKOFF_MAX_SECS = 0.2
@@ -72,11 +73,18 @@ class Electrum:
         )
 
     def restore(self, vpub):
-        """Creates the watch-only wallet and its config, offline. Electrum's
-        gap limits are kept: 20 on receive, 10 on change."""
+        """Creates the watch-only wallet and its config, offline. The change
+        gap limit is raised from Electrum's default of 10 to the 20 every
+        other client uses, through the wallet's own `gap_limit_for_change`
+        key: the `restore` command has no option for it."""
         self.command("--offline", "setconfig", "oneserver", "true")
         self.command("--offline", "setconfig", "auto_connect", "false")
         self.command("--offline", "restore", "-w", self.wallet, vpub)
+        with open(self.wallet) as f:
+            db = json.load(f)
+        db["gap_limit_for_change"] = GAP_LIMIT
+        with open(self.wallet, "w") as f:
+            json.dump(db, f)
 
     def start(self, server):
         self.daemon = subprocess.Popen(
