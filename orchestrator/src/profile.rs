@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use crate::{
     error::Error,
     fixture::{CHANGE, FIXTURE_ACCOUNT, FUNDER_ACCOUNT, Keys, RECEIVE},
-    node::{Bitcoind, Rpc},
+    node::{Bitcoind, Electrs, Rpc},
 };
 
 pub const GAP_LIMIT: u32 = 20;
@@ -44,6 +44,8 @@ const FIXTURE: &str = "fixture";
 const MINING_INDEX: u32 = 0;
 const FUNDER_CHANGE_INDEX: u32 = 1;
 const SPEND_TARGET_INDEX: u32 = 2;
+const BITCOIND_DIR: &str = "bitcoind";
+const ELECTRS_DIR: &str = "electrs";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
@@ -145,7 +147,8 @@ pub enum Incoming {
     InGap,
 }
 
-/// A funded chain, stopped, ready to be copied for each cell.
+/// A funded chain and its electrs index, both stopped, ready to be copied
+/// for each run.
 pub struct Chain {
     template: PathBuf,
     pub expected: Expected,
@@ -156,10 +159,13 @@ pub struct Chain {
 }
 
 impl Chain {
-    /// Starts a bitcoind on a copy of this chain in `dir`.
-    pub fn start(&self, dir: &Path) -> Result<Bitcoind, Error> {
+    /// Starts a bitcoind and an electrs on a copy of this chain and its
+    /// index in `dir`.
+    pub fn start(&self, dir: &Path) -> Result<(Bitcoind, Electrs), Error> {
         copy_dir(&self.template, dir)?;
-        Bitcoind::start(dir)
+        let bitcoind = Bitcoind::start(&dir.join(BITCOIND_DIR))?;
+        let electrs = Electrs::start(&dir.join(ELECTRS_DIR), &bitcoind)?;
+        Ok((bitcoind, electrs))
     }
 
     pub fn mine(&self, bitcoind: &Bitcoind, blocks: u32) -> Result<(), Error> {
@@ -168,6 +174,9 @@ impl Chain {
 
     /// Pays [`INCOMING_SAT`] to the fixture at `to`.
     pub fn send_incoming(&self, bitcoind: &Bitcoind, to: Incoming) -> Result<(), Error> {
+        bitcoind
+            .rpc
+            .call("loadwallet", json!({"filename": FUNDER}))?;
         let funder = bitcoind.rpc.wallet(FUNDER);
         let input = largest_utxo(&funder, 0)?.ok_or_else(|| Error::RpcAnswer {
             method: "listunspent".to_string(),
@@ -186,9 +195,10 @@ impl Chain {
     }
 }
 
-/// Funds `profile` on a fresh chain in `dir`, then stops bitcoind.
+/// Funds `profile` on a fresh chain in `dir`, indexes it, then stops
+/// bitcoind.
 pub fn build(profile: Profile, keys: &Keys, dir: &Path) -> Result<Chain, Error> {
-    let bitcoind = Bitcoind::start(dir)?;
+    let bitcoind = Bitcoind::start(&dir.join(BITCOIND_DIR))?;
     let mut funding = Funding::new(&bitcoind, keys, profile.shape())?;
     bitcoind.mine(MATURITY_BLOCKS, &funding.mining_address)?;
     funding.run()?;
@@ -210,6 +220,7 @@ pub fn build(profile: Profile, keys: &Keys, dir: &Path) -> Result<Chain, Error> 
             expected.first_unused_receive + GAP_OFFSET,
         )?,
     };
+    Electrs::index(&dir.join(ELECTRS_DIR), &bitcoind)?;
     bitcoind.stop()?;
     Ok(chain)
 }
@@ -345,11 +356,12 @@ impl<'a> Funding<'a> {
 }
 
 /// A blank descriptor wallet holding BIP84 `account` of the fixture
-/// mnemonic, loaded again whenever bitcoind restarts on a copy.
+/// mnemonic. Not loaded when bitcoind starts on a copy: only a run that pays
+/// loads the funder.
 fn create_wallet(bitcoind: &Bitcoind, keys: &Keys, name: &str, account: u32) -> Result<Rpc, Error> {
     bitcoind.rpc.call(
         "createwallet",
-        json!({"wallet_name": name, "blank": true, "load_on_startup": true}),
+        json!({"wallet_name": name, "blank": true, "load_on_startup": false}),
     )?;
     let wallet = bitcoind.rpc.wallet(name);
     let mut requests = Vec::new();
@@ -454,7 +466,8 @@ fn btc_to_sat(btc: f64) -> u64 {
     (btc * 100_000_000.0).round() as u64
 }
 
-fn copy_dir(from: &Path, to: &Path) -> Result<(), Error> {
+/// Copies the tree at `from` into `to`.
+pub fn copy_dir(from: &Path, to: &Path) -> Result<(), Error> {
     fs::create_dir_all(to).map_err(Error::io(to))?;
     for entry in fs::read_dir(from).map_err(Error::io(from))? {
         let entry = entry.map_err(Error::io(from))?;

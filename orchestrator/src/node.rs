@@ -236,23 +236,31 @@ pub struct Electrs {
 }
 
 impl Electrs {
-    /// Starts electrs on a fresh index in `dir`, serving `bitcoind`. The
-    /// index is built by a `--sync-once` run first: electrs 0.12 serves a
+    /// Indexes the chain of `bitcoind` into `dir` with a `--sync-once` run,
+    /// for [`Electrs::start`] to serve a copy of: electrs 0.12 serves a
     /// request that lands before its first sync from an empty header chain,
     /// and panics.
-    pub fn start(dir: &Path, bitcoind: &Bitcoind) -> Result<Self, Error> {
+    pub fn index(dir: &Path, bitcoind: &Bitcoind) -> Result<(), Error> {
         fs::create_dir_all(dir).map_err(Error::io(dir))?;
         let [port, monitoring_port] = free_ports()?;
-        let mut sync = Daemon::spawn(
+        Daemon::spawn(
             electrs_command(dir, bitcoind, port, monitoring_port).arg("--sync-once"),
             dir.join("electrs-sync.log"),
-        )?;
-        sync.wait_success(START_TIMEOUT)?;
+        )?
+        .wait_success(START_TIMEOUT)
+    }
+
+    /// Starts electrs on the index in `dir`, built by [`Electrs::index`],
+    /// serving `bitcoind`, and waits until it serves the tip.
+    pub fn start(dir: &Path, bitcoind: &Bitcoind) -> Result<Self, Error> {
+        let [port, monitoring_port] = free_ports()?;
         let daemon = Daemon::spawn(
             &mut electrs_command(dir, bitcoind, port, monitoring_port),
             dir.join("electrs.log"),
         )?;
-        Ok(Self { daemon, port })
+        let mut electrs = Self { daemon, port };
+        electrs.wait_synced(bitcoind)?;
+        Ok(electrs)
     }
 
     pub fn addr(&self) -> String {

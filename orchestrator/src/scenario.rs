@@ -223,9 +223,7 @@ struct Server {
 
 impl Server {
     fn start(chain: &Chain, dir: &Path) -> Result<Self, Error> {
-        let bitcoind = chain.start(&dir.join("bitcoind"))?;
-        let mut electrs = Electrs::start(&dir.join("electrs"), &bitcoind)?;
-        electrs.wait_synced(&bitcoind)?;
+        let (bitcoind, electrs) = chain.start(dir)?;
         Ok(Self { bitcoind, electrs })
     }
 
