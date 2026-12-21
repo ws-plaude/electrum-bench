@@ -5,8 +5,9 @@ round-trip they exchange with an Electrum server, counted by
 [bwk-mitm](https://github.com/ws-plaude/bwk/tree/990d12c17a909b15c09c8422654ea3c164113853/mitm)
 sitting between the client and a local regtest electrs.
 
-Clients: bwk, bdk, Electrum, Sparrow, Blockstream GDK, libnunchuk and
-BlueWallet. Liana is left out, it syncs through bdk_electrum.
+Clients: bwk (with its header scanner off, and on as `bwk-headers`), bdk,
+Electrum, Sparrow, Blockstream GDK, libnunchuk and BlueWallet. Liana is left
+out, it syncs through bdk_electrum.
 
 ## Where bwk stands
 
@@ -21,10 +22,15 @@ extends its gap only past txs with 3 confirmations), nunchuk in `restart-gap`
 [REPORT.md](REPORT.md) are generated from the results.
 
 On the main track (no header or proof validation where a client can turn it
-off), bwk has the lowest bytes up, bytes down, calls, round-trips and sync
-time in all 26 cells it is compared in (8 scenarios over 1 to 4 wallet
-sizes). Kept open, it costs the least of all clients on both wallet sizes of
-`live-idle`: a ping a minute and nothing per empty block, about 5 kB an hour.
+off, `bwk-headers` aside), bwk has the lowest bytes up, bytes down, calls and round-trips in all
+26 cells it is compared in (8 scenarios over 1 to 4 wallet sizes), and the
+lowest sync time in 18: in the other 8, `bwk-headers`, the same bwk with its
+header scanner on, is faster by at most 62 ms. Kept open, it costs the least
+of all clients on both wallet sizes of `live-idle`: a ping a minute and
+nothing per empty block, about 5 kB an hour, but it does not follow the tip.
+`bwk-headers`, which does, costs about 16 kB an hour, the least of the
+clients that follow it: a ping a minute on each of its 3 connections and a
+252 byte header notification per block.
 Every cell where a client sends less than bwk is one where that client takes
 its shortcut: bdk on reopen up to `small`, nunchuk in `restart-gap` up to
 `medium`, Electrum on calls on a reopened `large` (up to 10 fewer).
