@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["bench-bwk", "orchestrator"]
+# Its own workspace: bdk_wallet's rusqlite cannot share a lock with bwk's.
+exclude = ["bench-bdk"]
 
 [workspace.package]
 edition = "2024"
