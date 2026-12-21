@@ -22,26 +22,39 @@ extends its gap only past txs with 3 confirmations), nunchuk in `restart-gap`
 [REPORT.md](REPORT.md) are generated from the results.
 
 On the main track (no header or proof validation where a client can turn it
-off, `bwk-headers` aside), bwk has the lowest bytes up, bytes down, calls and round-trips in all
-26 cells it is compared in (8 scenarios over 1 to 4 wallet sizes), and the
-lowest sync time in 18: in the other 8, `bwk-headers`, the same bwk with its
-header scanner on, is faster by at most 62 ms. Kept open, it costs the least
-of all clients on both wallet sizes of `live-idle`: a ping a minute and
-nothing per empty block, about 5 kB an hour, but it does not follow the tip.
-`bwk-headers`, which does, costs about 16 kB an hour, the least of the
-clients that follow it: a ping a minute on each of its 3 connections and a
-252 byte header notification per block.
-Every cell where a client sends less than bwk is one where that client takes
-its shortcut: bdk on reopen up to `small`, nunchuk in `restart-gap` up to
-`medium`, Electrum on calls on a reopened `large` (up to 10 fewer).
+off, `bwk-headers` aside), bwk has the lowest bytes up, bytes down, calls and
+round-trips in all 26 cells it is compared in (8 scenarios over 1 to 4 wallet
+sizes), and the lowest sync time in 13. In the other 13 it is behind by 1 to
+56 ms, against nunchuk or `bwk-headers`: its syncs there take 11 to 179 ms,
+and most of the gap is the reply to its `server.version`, which takes 17 to
+82 ms in those runs (1 ms median over all of bwk's runs) while nunchuk's
+takes under 1 ms on the same load. The cause is not isolated yet. Fee, server and
+ping calls are left out of the counts, see
+[METHODOLOGY.md](METHODOLOGY.md#calls-left-out).
+
+`bwk-headers`, the same bwk with its header scanner on, does against every
+client but bwk: the lowest bytes up in 16 of 26 cells, bytes down in 13, calls
+in 12, round-trips in 3, sync time in 19. It pays for its validation: the
+header chain (16 kB down on an empty wallet), a merkle proof per confirmed tx
+(on `large`, `initial-funded`, 425 kB up and 1.03 MB down against Sparrow's
+282 kB and 690 kB, the lowest there), and 3 connections, each opened with
+`server.version`, which is most of its extra round-trips against nunchuk.
+
+Kept open, bwk moves the least over the 10 minutes of `live-idle` (about 1 kB,
+one ping a minute), but it does not follow the tip. BlueWallet has the lowest
+extrapolated cost: its keepalive pings stop for good after about 3 minutes and
+it never reads the header notifications the server keeps pushing, 0.6 to 3 kB
+an hour against bwk's 5 to 6 kB. `bwk-headers`, which follows the tip, costs
+about 17 kB an hour: a ping a minute on each of its 3 connections and a 252
+byte header notification per block, more than Sparrow (6 kB an hour once its
+fee polls are left out) and less than nunchuk, Electrum and GDK.
 
 On the headers track (bwk with its header scanner against Electrum), the
 Electrum shortcut leaves 5 cells to compare, `initial-empty` and
-`restart-blocks`: bwk has the lowest of every measure in all 5. In the other
-cells Electrum sends up to 11 fewer calls (446 to 457) and 156 fewer bytes
-down on `large`, watching up to 24 fewer addresses, and bwk has the lowest
-bytes up, round-trips and sync time. Kept open, bwk costs about a tenth of
-what Electrum does.
+`restart-blocks`: `bwk-headers` has the lowest bytes, round-trips and sync
+time in all 5, and one call more than Electrum in each, the `server.version`
+of its extra connections. Kept open, it costs about a third of what Electrum
+does.
 
 Everything is pinned by the flake, so the same revision gives the same bytes
 and calls on any machine. The published numbers are in [REPORT.md](REPORT.md),
@@ -153,12 +166,16 @@ different bytes, which is worth a look before updating the hash.
 
 ## Runtime
 
-Each run starts a fresh bitcoind and electrs on a copy of the profile's chain,
-so a good part of the time goes into the stack, not the clients. On one
-desktop machine (16 threads), one repeat of the main track takes about 10
-minutes on each of `empty`, `small` and `medium` and 25 on `large`; the
-default 5 repeats take 4 to 5 hours. The headers track has two clients and
-takes about a quarter of that. A client that misses a payment costs up to a
-minute more per run, see [METHODOLOGY.md](METHODOLOGY.md#missed-payments).
-`live-idle` runs in real time: its cells run in parallel with the rest, each
-repeat about 11 minutes; a pass of both tracks at 1 repeat took 12 minutes.
+Every profile's chain and electrs index are built once per run, every client
+syncs a wallet once per profile for the scenarios that reopen it, and runs
+then go 10 at a time with their own copies (`--jobs`, half the CPUs by
+default). On one desktop machine (20 threads), the whole matrix of both
+tracks, `live-idle` included, took 12 minutes 18 s: 2 minutes for the chains
+and the 32 synced wallets, the rest for 204 cells, `live-idle`'s 10 minutes
+running next to them. The run before this pipeline took about 29 minutes in
+two passes (17 minutes for the rest at 12 processes, 12 for `live-idle`), and
+4 to 5 hours as a single process at 5 repeats.
+
+A cell whose first run is under 10 s runs 3 times, a longer one once. A
+client that misses a payment costs 35 s more per run, see
+[METHODOLOGY.md](METHODOLOGY.md#missed-payments).

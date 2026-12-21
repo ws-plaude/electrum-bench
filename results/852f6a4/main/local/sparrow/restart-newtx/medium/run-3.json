@@ -1,0 +1,393 @@
+{
+  "expected": {
+    "balance": 315991695,
+    "tx_count": 200,
+    "first_unused_receive": 60
+  },
+  "sync_ms": 3069,
+  "payment": "seen",
+  "states": [
+    {
+      "balance": 316091695,
+      "tx_count": 201,
+      "elapsed_ms": 5227
+    }
+  ],
+  "marks": [],
+  "wire": {
+    "bytes_up": 23192,
+    "bytes_down": 16075,
+    "calls": 159,
+    "round_trips": 8,
+    "connections": 1,
+    "unattributed": 0,
+    "framing_up": 172,
+    "framing_down": 172
+  },
+  "report": {
+    "wall_secs": 10.430270258,
+    "connections": [
+      {
+        "id": 0,
+        "opened_at": 1.932154549,
+        "closed_at": null,
+        "close": null,
+        "round_trips": 13,
+        "methods": {
+          "blockchain.block.header": {
+            "calls": 2,
+            "responses": 2,
+            "bytes_up": 150,
+            "bytes_down": 394,
+            "ttfb": {
+              "count": 2,
+              "min_secs": 0.001085652,
+              "max_secs": 0.001086213,
+              "sum_secs": 0.0021718650000000003
+            }
+          },
+          "blockchain.estimatefee": {
+            "calls": 8,
+            "responses": 8,
+            "bytes_up": 574,
+            "bytes_down": 307,
+            "ttfb": {
+              "count": 8,
+              "min_secs": 0.00878711,
+              "max_secs": 0.008796585,
+              "sum_secs": 0.070343933
+            }
+          },
+          "blockchain.headers.subscribe": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 76,
+            "bytes_down": 217,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000329092,
+              "max_secs": 0.000329092,
+              "sum_secs": 0.000329092
+            }
+          },
+          "blockchain.relayfee": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 68,
+            "bytes_down": 39,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000717621,
+              "max_secs": 0.000717621,
+              "sum_secs": 0.000717621
+            }
+          },
+          "blockchain.scripthash.get_history": {
+            "calls": 5,
+            "responses": 5,
+            "bytes_up": 742,
+            "bytes_down": 2114,
+            "ttfb": {
+              "count": 5,
+              "min_secs": 0.000308183,
+              "max_secs": 0.000311273,
+              "sum_secs": 0.001545065
+            }
+          },
+          "blockchain.scripthash.subscribe": {
+            "calls": 149,
+            "responses": 149,
+            "bytes_up": 21823,
+            "bytes_down": 12638,
+            "ttfb": {
+              "count": 149,
+              "min_secs": 0.000378725,
+              "max_secs": 0.015558798,
+              "sum_secs": 1.6972753289999998
+            }
+          },
+          "blockchain.transaction.get": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 142,
+            "bytes_down": 482,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.001544292,
+              "max_secs": 0.001544292,
+              "sum_secs": 0.001544292
+            }
+          },
+          "mempool.get_fee_histogram": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 74,
+            "bytes_down": 37,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000186594,
+              "max_secs": 0.000186594,
+              "sum_secs": 0.000186594
+            }
+          },
+          "server.banner": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 61,
+            "bytes_down": 85,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.002578165,
+              "max_secs": 0.002578165,
+              "sum_secs": 0.002578165
+            }
+          },
+          "server.features": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 63,
+            "bytes_down": 274,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000234491,
+              "max_secs": 0.000234491,
+              "sum_secs": 0.000234491
+            }
+          },
+          "server.version": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 87,
+            "bytes_down": 58,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000317244,
+              "max_secs": 0.000317244,
+              "sum_secs": 0.000317244
+            }
+          }
+        },
+        "unattributed": {
+          "calls": 0,
+          "responses": 0,
+          "bytes_up": 0,
+          "bytes_down": 0,
+          "ttfb": {
+            "count": 0,
+            "min_secs": 0.0,
+            "max_secs": 0.0,
+            "sum_secs": 0.0
+          }
+        },
+        "framing_bytes_up": 185,
+        "framing_bytes_down": 185,
+        "max_idle_gap_secs": 2.724479782,
+        "largest_request_line": 11761,
+        "largest_response_line": 6983,
+        "errors": {},
+        "order": {
+          "out_of_order": 0,
+          "max_displacement": 0
+        }
+      }
+    ],
+    "totals": {
+      "methods": {
+        "blockchain.block.header": {
+          "calls": 2,
+          "responses": 2,
+          "bytes_up": 150,
+          "bytes_down": 394,
+          "ttfb": {
+            "count": 2,
+            "min_secs": 0.001085652,
+            "max_secs": 0.001086213,
+            "sum_secs": 0.0021718650000000003
+          }
+        },
+        "blockchain.estimatefee": {
+          "calls": 8,
+          "responses": 8,
+          "bytes_up": 574,
+          "bytes_down": 307,
+          "ttfb": {
+            "count": 8,
+            "min_secs": 0.00878711,
+            "max_secs": 0.008796585,
+            "sum_secs": 0.070343933
+          }
+        },
+        "blockchain.headers.subscribe": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 76,
+          "bytes_down": 217,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000329092,
+            "max_secs": 0.000329092,
+            "sum_secs": 0.000329092
+          }
+        },
+        "blockchain.relayfee": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 68,
+          "bytes_down": 39,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000717621,
+            "max_secs": 0.000717621,
+            "sum_secs": 0.000717621
+          }
+        },
+        "blockchain.scripthash.get_history": {
+          "calls": 5,
+          "responses": 5,
+          "bytes_up": 742,
+          "bytes_down": 2114,
+          "ttfb": {
+            "count": 5,
+            "min_secs": 0.000308183,
+            "max_secs": 0.000311273,
+            "sum_secs": 0.001545065
+          }
+        },
+        "blockchain.scripthash.subscribe": {
+          "calls": 149,
+          "responses": 149,
+          "bytes_up": 21823,
+          "bytes_down": 12638,
+          "ttfb": {
+            "count": 149,
+            "min_secs": 0.000378725,
+            "max_secs": 0.015558798,
+            "sum_secs": 1.6972753289999998
+          }
+        },
+        "blockchain.transaction.get": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 142,
+          "bytes_down": 482,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.001544292,
+            "max_secs": 0.001544292,
+            "sum_secs": 0.001544292
+          }
+        },
+        "mempool.get_fee_histogram": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 74,
+          "bytes_down": 37,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000186594,
+            "max_secs": 0.000186594,
+            "sum_secs": 0.000186594
+          }
+        },
+        "server.banner": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 61,
+          "bytes_down": 85,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.002578165,
+            "max_secs": 0.002578165,
+            "sum_secs": 0.002578165
+          }
+        },
+        "server.features": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 63,
+          "bytes_down": 274,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000234491,
+            "max_secs": 0.000234491,
+            "sum_secs": 0.000234491
+          }
+        },
+        "server.version": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 87,
+          "bytes_down": 58,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000317244,
+            "max_secs": 0.000317244,
+            "sum_secs": 0.000317244
+          }
+        }
+      },
+      "phases": {
+        "Discovery": {
+          "calls": 154,
+          "responses": 154,
+          "bytes_up": 22565,
+          "bytes_down": 14752,
+          "ttfb": {
+            "count": 154,
+            "min_secs": 0.000308183,
+            "max_secs": 0.015558798,
+            "sum_secs": 1.6988203939999995
+          }
+        },
+        "TxFetch": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 142,
+          "bytes_down": 482,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.001544292,
+            "max_secs": 0.001544292,
+            "sum_secs": 0.001544292
+          }
+        },
+        "Proofs": {
+          "calls": 2,
+          "responses": 2,
+          "bytes_up": 150,
+          "bytes_down": 394,
+          "ttfb": {
+            "count": 2,
+            "min_secs": 0.001085652,
+            "max_secs": 0.001086213,
+            "sum_secs": 0.0021718650000000003
+          }
+        },
+        "Headers": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 76,
+          "bytes_down": 217,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000329092,
+            "max_secs": 0.000329092,
+            "sum_secs": 0.000329092
+          }
+        },
+        "Other": {
+          "calls": 13,
+          "responses": 13,
+          "bytes_up": 927,
+          "bytes_down": 800,
+          "ttfb": {
+            "count": 13,
+            "min_secs": 0.000186594,
+            "max_secs": 0.008796585,
+            "sum_secs": 0.07437804799999999
+          }
+        }
+      }
+    }
+  }
+}
