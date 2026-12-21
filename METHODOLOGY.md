@@ -678,6 +678,9 @@ Known causes:
 
 - **electrum**, `live-idle`: `server.ping` at a random time, its idle rate
   moves with them.
+- **electrum**, bytes up: a padded write counts its padding on its last
+  element. When a write groups left-out calls with kept ones, which one is
+  last depends on timing, so bytes up move by up to a padding, about 1 KB.
 - **bdk**, `live-incoming`: the number of syncs depends on where the incoming
   tx and the block fall in its backoff.
 - **gdk**, `live-incoming`: one `headers.subscribe` poll more or less.
