@@ -125,15 +125,17 @@ from the proxy's trace, which it follows while the proxy runs:
 - **quiet**: no sync element for 3 s. 3 s is above the longest pause any
   client makes inside a sync once it has printed a state: Electrum holds its
   requests up to 1 s, Sparrow 1.1 s at most in the traces.
-- The sync **ends** once the client has printed a state, its sync traffic is
-  quiet, and either its last state holds what the scenario expects or no
-  state line came for 3 s either. A client still printing is not cut short of
-  its final state. The end of the sync is its last sync element before the
-  quiet.
+- The sync **ends** once the client has printed a state that holds what the
+  scenario expects and its sync traffic is quiet. A state that does not hold
+  it is final only once neither a sync element nor a state line came for
+  35 s: nunchuk pauses up to 9 s between two parts of its scan of a fresh
+  `large` wallet under load, after its first state. The end of the sync is
+  its last sync element before the quiet.
 
-The expected balance only tells whether the sync was right, never when it
-ended: a run whose final state does not hold it fails the cell, except a
-payment the scenario sends, see [Missed payments](#missed-payments).
+The expected balance never ends a sync early: it only makes the orchestrator
+wait longer for a state that does not hold it. A run whose final state does
+not hold it fails the cell, except a payment the scenario sends, see
+[Missed payments](#missed-payments).
 
 `live-incoming` sends the incoming tx once the sync has ended, waits for the
 mempool state, mines, waits for the confirmed state, then for the sync
@@ -216,7 +218,8 @@ reported. The report has a `payment` column for these scenarios, `seen` or
 
 In `restart-newtx` and `restart-gap` the payment is in a block before the
 client starts: the sync ends as for any other scenario, and the payment is
-missed when its final state does not hold it. In `live-incoming` the
+missed when its final state, 35 s without a sync element or a state line,
+does not hold it. In `live-incoming` the
 orchestrator waits for the state holding the payment, and takes it as missed
 once no sync element came for 35 s since the wait started or since the
 client's last state line, or after 60 s in any case. 35 s is above the

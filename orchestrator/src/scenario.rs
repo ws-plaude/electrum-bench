@@ -39,9 +39,9 @@ pub const PING: &str = "server.ping";
 
 /// Blocks mined while the client is closed in `restart-blocks`.
 const RESTART_BLOCKS: u32 = 6;
-/// A client that shows no payment while the proxy is idle this long has
-/// missed it. Longer than the 32 s bdk waits between two syncs under
-/// `--watch`.
+/// A client whose state does not hold the expected balance, with no sync
+/// element and no state line for this long, has missed it. Longer than the
+/// 32 s bdk waits between two syncs under `--watch`.
 const MISS_QUIET: Duration = Duration::from_secs(35);
 /// A client that shows no payment this long has missed it, idle or not.
 const MISS_TIMEOUT: Duration = Duration::from_secs(60);
@@ -446,10 +446,11 @@ pub fn sync_snapshot(
     Ok(datadir)
 }
 
-/// Waits until the client has printed a state and its sync traffic has been
-/// quiet for [`QUIET`], then until its last state matches `reached` or no
-/// state line came for [`QUIET`] either: a client still printing is not cut
-/// short of its final state.
+/// Waits until the client has printed a state matching `reached` and its
+/// sync traffic has been quiet for [`QUIET`]. A state that does not match is
+/// final only once neither a sync element nor a state line came for
+/// [`MISS_QUIET`]: a client that pauses inside its scan, as nunchuk does for
+/// seconds on `large`, is not cut short, and one that missed a payment is.
 fn settle(
     client: &mut Client,
     follower: &mut Follower,
@@ -464,7 +465,13 @@ fn settle(
         let Some((state, printed)) = last else {
             continue;
         };
-        if follower.is_quiet()? && (reached(&state) || printed.elapsed() >= QUIET) {
+        let idle = follower.sync_idle()?.unwrap_or_default();
+        let settled = if reached(&state) {
+            idle >= QUIET
+        } else {
+            idle >= MISS_QUIET && printed.elapsed() >= MISS_QUIET
+        };
+        if settled {
             let synced_secs = follower.last_sync_secs.expect("quiet after a sync element");
             return Ok(Settled { state, synced_secs });
         }
