@@ -47,6 +47,9 @@ pub struct Measure {
     /// What the runner itself reports, see `runner.rs` for what each counts.
     /// `None` when it printed no state.
     pub elapsed_ms: Option<u64>,
+    /// `live-idle`: bytes per hour open at mainnet pace, see
+    /// [`Cost::per_hour`](crate::idle::Cost::per_hour).
+    pub open_per_hour: Option<u64>,
 }
 
 pub enum Outcome {
@@ -82,6 +85,10 @@ impl Run {
             wire: self.report.wire(),
             sync_ms: self.sync_ms,
             elapsed_ms: self.states.first().map(|s| s.elapsed_ms),
+            open_per_hour: self
+                .open
+                .as_ref()
+                .map(|open| open.cost().per_hour().round() as u64),
         }
     }
 }

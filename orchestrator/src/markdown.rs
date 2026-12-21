@@ -1,8 +1,10 @@
 //! Renders the results of a flake revision as REPORT.md.
 
-use std::collections::BTreeSet;
+use std::{cmp::Reverse, collections::BTreeSet, path::Path};
 
 use crate::{
+    chart::{self, Series},
+    idle::{BLOCK_INTERVAL, BLOCK_WINDOW_SECS, MAINNET_BLOCKS_PER_HOUR, Open},
     profile::Profile,
     report::{MethodStats, Snapshot},
     results::{CellResults, Measure, Outcome, Results, TrackResults},
@@ -26,6 +28,20 @@ const TOTALS_HEADERS: [&str; 9] = [
     "sync ms",
     "runner ms",
 ];
+const IDLE_PROFILES: [Profile; 2] = [Profile::Small, Profile::Large];
+const IDLE_HEADERS: [&str; 10] = [
+    "client",
+    "runs",
+    "reopen sync bytes",
+    "open bytes up",
+    "open bytes down",
+    "idle bytes/h",
+    "bytes per block",
+    "MB/h at 6 blocks/h",
+    "MB per 24 h",
+    "note",
+];
+const BYTES_PER_MB: f64 = 1e6;
 /// Added to the totals of a scenario with an incoming payment.
 const PAYMENT_HEADER: &str = "payment";
 const NOTE_HEADER: &str = "note";
@@ -112,6 +128,17 @@ fn timing(values: impl IntoIterator<Item = Option<u64>>) -> String {
     match Spread::of(values.into_iter().flatten()) {
         Some(s) => format!("{} ({}..{})", num(s.median), num(s.min), num(s.max)),
         None => "-".to_string(),
+    }
+}
+
+/// `n` rounded, with thousands separators and its sign.
+fn signed(n: f64) -> String {
+    let rounded = n.round();
+    let digits = num(rounded.abs() as u64);
+    if rounded < 0.0 {
+        format!("-{digits}")
+    } else {
+        digits
     }
 }
 
@@ -474,15 +501,175 @@ fn render_notes(out: &mut String, results: &Results) {
     out.push('\n');
 }
 
+/// A chart of the report, written next to the results.
+pub struct ChartFile {
+    pub name: String,
+    pub svg: String,
+}
+
+pub struct Report {
+    pub markdown: String,
+    pub charts: Vec<ChartFile>,
+}
+
+/// The run of a `live-idle` cell its table row and chart line show: the
+/// median by bytes moved while open.
+fn median_open(runs: &[Run]) -> Option<&Open> {
+    let mut opens: Vec<&Open> = runs.iter().filter_map(|r| r.open.as_ref()).collect();
+    opens.sort_by_key(|open| Reverse(open.up_total() + open.down_total()));
+    opens.get(opens.len() / 2).copied()
+}
+
+fn live_idle_row(cell: &CellResults) -> Vec<String> {
+    let runner = cell.runner;
+    let mut row = vec![runner.name.to_string()];
+    let runs = match &cell.outcome {
+        Outcome::NotApplicable(reason) => {
+            row.extend(vec!["-".to_string(); IDLE_HEADERS.len() - 2]);
+            row.push(format!("N/A: {reason}"));
+            return row;
+        }
+        Outcome::Runs(runs) => runs,
+    };
+    row.push(runs.len().to_string());
+    match median_open(runs) {
+        Some(open) => {
+            let cost = open.cost();
+            row.extend([
+                num(open.sync_up + open.sync_down),
+                num(open.up_total()),
+                num(open.down_total()),
+                signed(cost.idle_per_hour),
+                signed(cost.per_block),
+                format!("{:.2}", cost.per_hour() / BYTES_PER_MB),
+                format!("{:.1}", cost.per_day() / BYTES_PER_MB),
+            ]);
+        }
+        None => row.extend(vec!["-".to_string(); IDLE_HEADERS.len() - 3]),
+    }
+    row.push(runner.reopen_caveat.unwrap_or_default().to_string());
+    row
+}
+
+/// The chart of a profile, and a second one without the client that dwarfs
+/// the others, if one does.
+fn live_idle_charts(
+    track: &TrackResults,
+    profile: Profile,
+    cells: &[&CellResults],
+) -> Vec<(ChartFile, String)> {
+    let mut series = Vec::new();
+    let mut blocks: &[f64] = &[];
+    let mut secs = 0;
+    for cell in cells {
+        let Outcome::Runs(runs) = &cell.outcome else {
+            continue;
+        };
+        let Some(open) = median_open(runs) else {
+            continue;
+        };
+        if series.is_empty() {
+            blocks = &open.blocks;
+            secs = open.up.len();
+        }
+        series.push(Series {
+            runner: cell.runner,
+            cumulative: open.cumulative(),
+        });
+    }
+    if series.is_empty() {
+        return Vec::new();
+    }
+    let name = format!("{}-live-idle-{profile}", track.track);
+    let title = format!("{} track, live-idle, {profile}", track.track);
+    let mut charts = vec![(
+        ChartFile {
+            name: format!("{name}.svg"),
+            svg: chart::render(&title, &series, blocks, secs),
+        },
+        format!("{title}: cumulative bytes over time"),
+    )];
+    if let Some(dwarf) = chart::dwarfing(&series) {
+        series.retain(|s| s.runner.name != dwarf.name);
+        let title = format!("{title}, without {}", dwarf.name);
+        charts.push((
+            ChartFile {
+                name: format!("{name}-without-{}.svg", dwarf.name),
+                svg: chart::render(&title, &series, blocks, secs),
+            },
+            format!("{title}: cumulative bytes over time"),
+        ));
+    }
+    charts
+}
+
+fn render_live_idle(
+    out: &mut String,
+    track: &TrackResults,
+    chart_link: &Path,
+    charts: &mut Vec<ChartFile>,
+) {
+    let profiles: Vec<(Profile, Vec<&CellResults>)> = IDLE_PROFILES
+        .into_iter()
+        .map(|profile| {
+            let cells = track
+                .runners()
+                .into_iter()
+                .filter_map(|runner| track.cell(runner, Scenario::LiveIdle, profile))
+                .collect();
+            (profile, cells)
+        })
+        .filter(|(_, cells): &(Profile, Vec<&CellResults>)| !cells.is_empty())
+        .collect();
+    if profiles.is_empty() {
+        return;
+    }
+    out.push_str(&format!(
+        "## {} track: live-idle
+
+",
+        track.track
+    ));
+    out.push_str(&format!(
+        "What keeping a synced wallet open costs: the wallet is reopened, then kept open \
+         while one empty block is mined every {} s. Bytes are up and down together, from \
+         the proxy's trace, starting at the client's done line: `reopen sync bytes` is \
+         everything before it and the responses to its requests. Pings and fee requests \
+         run on timers and are idle traffic wherever they fall. Any other element is a \
+         block's when it falls in the {BLOCK_WINDOW_SECS} s from that block on, idle \
+         otherwise. `idle bytes/h` is the idle traffic per hour; `bytes per block` is the \
+         block traffic less what the rate of the other elements outside the windows gives \
+         for the same seconds, per block. The extrapolation is `idle bytes/h` plus \
+         {MAINNET_BLOCKS_PER_HOUR} times `bytes per block`, the mainnet pace, and is an \
+         estimate. Each row and each chart line is the median run by bytes moved while \
+         open, run-1 when the cell has one run. See \
+         [{METHODOLOGY}]({METHODOLOGY}#live-idle).\n\n",
+        BLOCK_INTERVAL.as_secs()
+    ));
+    for (profile, cells) in profiles {
+        out.push_str(&format!("### {} live-idle, {profile}\n\n", track.track));
+        let rows: Vec<Vec<String>> = cells.iter().map(|cell| live_idle_row(cell)).collect();
+        table(out, &IDLE_HEADERS, &rows);
+        for (chart, alt) in live_idle_charts(track, profile, &cells) {
+            out.push_str(&format!(
+                "![{alt}]({})\n\n",
+                chart_link.join(&chart.name).display()
+            ));
+            charts.push(chart);
+        }
+    }
+}
+
 /// A measure of the standing table: its label and how to read it from a run.
 type StandingMeasure = (&'static str, fn(&Measure) -> Option<u64>);
 
-const STANDING_MEASURES: [StandingMeasure; 5] = [
+const STANDING_MEASURES: [StandingMeasure; 6] = [
     ("bytes up", |m| Some(m.wire.bytes_up)),
     ("bytes down", |m| Some(m.wire.bytes_down)),
     ("calls", |m| Some(m.wire.calls)),
     ("round-trips", |m| Some(m.wire.round_trips)),
     ("sync ms", |m| m.sync_ms),
+    ("live-idle bytes/h", |m| m.open_per_hour),
 ];
 
 fn median(mut values: Vec<u64>) -> Option<u64> {
@@ -506,8 +693,9 @@ fn render_standing(out: &mut String, track: &TrackResults) {
          the lowest of all clients, or tied, out of the cells it is compared in, then its \
          largest gap to the lowest where it is behind. A client whose reopen sync skips \
          addresses the others check (see the `note` of the totals) is left out of the \
-         scenarios that reopen a wallet, on both sides of the comparison. Generated from \
-         the results like the rest of this report.\n\n",
+         scenarios that reopen a wallet, on both sides of the comparison. `live-idle \
+         bytes/h` is what the wallet costs kept open, at 6 blocks per hour, see the \
+         live-idle section. Generated from the results like the rest of this report.\n\n",
     );
     let runners = track.runners();
     let mut rows = Vec::new();
@@ -560,8 +748,10 @@ fn render_standing(out: &mut String, track: &TrackResults) {
     table(out, &headers, &rows);
 }
 
-pub fn render(results: &Results) -> String {
+/// The report, its charts linked under `chart_link`.
+pub fn render(results: &Results, chart_link: &Path) -> Report {
     let mut out = String::new();
+    let mut charts = Vec::new();
     render_header(&mut out, results);
     for track in &results.tracks {
         render_standing(&mut out, track);
@@ -575,6 +765,12 @@ pub fn render(results: &Results) -> String {
     for track in &results.tracks {
         render_scaling(&mut out, track);
     }
+    for track in &results.tracks {
+        render_live_idle(&mut out, track, chart_link, &mut charts);
+    }
     render_notes(&mut out, results);
-    format!("{}\n", out.trim_end())
+    Report {
+        markdown: format!("{}\n", out.trim_end()),
+        charts,
+    }
 }

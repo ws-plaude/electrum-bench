@@ -1,6 +1,7 @@
 //! electrum-bench: measures how Electrum clients scan the same wallet, each
 //! run behind a fresh bwk-mitm, on a local regtest chain.
 
+mod chart;
 mod error;
 mod fixture;
 mod idle;
@@ -49,6 +50,7 @@ const LOCAL: &str = "local";
 const DEFAULT_RESULTS: &str = "results";
 const DEFAULT_REPORT: &str = "REPORT.md";
 const SUMMARY_FILE: &str = "summary.csv";
+const CHARTS_DIR: &str = "charts";
 
 enum Command {
     Bench(Args),
@@ -448,8 +450,28 @@ fn report(args: ReportArgs) -> Result<(), Error> {
     let results = results::read(&args.results, &rev)?;
     let summary = results.dir.join(SUMMARY_FILE);
     fs::write(&summary, summary::render(&results)).map_err(Error::io(&summary))?;
-    fs::write(&args.out, markdown::render(&results)).map_err(Error::io(&args.out))?;
-    println!("wrote {} and {}", args.out.display(), summary.display());
+    let charts = results.dir.join(CHARTS_DIR);
+    // Linked from the report, so relative to its directory when they are in it.
+    let chart_link = args
+        .out
+        .parent()
+        .and_then(|dir| charts.strip_prefix(dir).ok())
+        .unwrap_or(&charts);
+    let report = markdown::render(&results, chart_link);
+    fs::write(&args.out, report.markdown).map_err(Error::io(&args.out))?;
+    if !report.charts.is_empty() {
+        fs::create_dir_all(&charts).map_err(Error::io(&charts))?;
+    }
+    for chart in &report.charts {
+        let path = charts.join(&chart.name);
+        fs::write(&path, &chart.svg).map_err(Error::io(&path))?;
+    }
+    println!(
+        "wrote {}, {} and {} charts",
+        args.out.display(),
+        summary.display(),
+        report.charts.len()
+    );
     Ok(())
 }
 
