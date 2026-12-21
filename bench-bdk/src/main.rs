@@ -30,9 +30,10 @@ const NETWORK: Network = Network::Regtest;
 const STOP_GAP: usize = 20;
 /// What the bdk_wallet `electrum` example uses.
 const BATCH_SIZE: usize = 5;
-/// Bounds of the backoff between two syncs under `--watch`. The longest one
-/// must leave the orchestrator its quiet window.
-const WATCH_FIRST_DELAY: Duration = Duration::from_secs(1);
+/// Bounds of the backoff between two syncs under `--watch`. The shortest is
+/// above the orchestrator's 3 s quiet window, so a sync of the watch is
+/// never read as part of the one before it.
+const WATCH_FIRST_DELAY: Duration = Duration::from_secs(4);
 const WATCH_MAX_DELAY: Duration = Duration::from_secs(32);
 
 type Client = BdkElectrumClient<electrum_client::Client>;
