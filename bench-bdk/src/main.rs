@@ -34,6 +34,9 @@ const BATCH_SIZE: usize = 5;
 /// must leave the orchestrator its quiet window.
 const WATCH_FIRST_DELAY: Duration = Duration::from_secs(1);
 const WATCH_MAX_DELAY: Duration = Duration::from_secs(32);
+/// How often `--sync-on-block` pings the server: `electrum_client` reads the
+/// socket only during a call, so a header notification waits for the next one.
+const PING_INTERVAL: Duration = Duration::from_secs(10);
 
 type Client = BdkElectrumClient<electrum_client::Client>;
 
@@ -45,6 +48,7 @@ struct Args {
     datadir: PathBuf,
     expect_balance: Option<u64>,
     watch: Option<Duration>,
+    sync_on_block: bool,
 }
 
 fn usage() -> &'static str {
@@ -59,6 +63,8 @@ descriptors of the wallet.
 OPTIONS:
     --expect-balance <sat>   log when the synced confirmed balance is not this
     --watch <secs>           keep syncing, reporting every state change, this long
+    --sync-on-block          then sync again on each new block only, reporting every
+                             state change, until stdin closes
 "
 }
 
@@ -68,6 +74,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut datadir = None;
     let mut expect_balance = None;
     let mut watch = None;
+    let mut sync_on_block = false;
 
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} requires a value"));
@@ -93,10 +100,14 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let secs = v.parse().map_err(|_| format!("invalid --watch: {v}"))?;
                 watch = Some(Duration::from_secs(secs));
             }
+            "--sync-on-block" => sync_on_block = true,
             other => return Err(format!("unknown argument: {other}")),
         }
     }
 
+    if watch.is_some() && sync_on_block {
+        return Err("--watch and --sync-on-block are exclusive".to_string());
+    }
     let descriptor = descriptor.ok_or("--descriptor is required")?;
     let [receive, change]: [_; 2] = descriptor
         .into_single_descriptors()
@@ -111,6 +122,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         datadir: datadir.ok_or("--datadir is required")?,
         expect_balance,
         watch,
+        sync_on_block,
     })
 }
 
@@ -261,6 +273,39 @@ fn watch(
     }
 }
 
+/// Pings the server every [`PING_INTERVAL`] until stdin closes, and syncs
+/// again only when a new block came, reporting each state change.
+fn sync_on_block(
+    wallet: &mut PersistedWallet<Connection>,
+    db: &mut Connection,
+    client: &Client,
+    events: &mpsc::Receiver<Event>,
+    mut last: State,
+    start: Instant,
+) -> Result<(), String> {
+    loop {
+        match events.recv_timeout(PING_INTERVAL) {
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(Event::StdinClosed | Event::WatchOver) | Err(RecvTimeoutError::Disconnected) => {
+                return Ok(());
+            }
+        }
+        client
+            .inner
+            .ping()
+            .map_err(|e| format!("cannot ping the server: {e}"))?;
+        if !new_block(client)? {
+            continue;
+        }
+        sync(wallet, db, client)?;
+        let state = state(wallet);
+        if state != last {
+            last = state;
+            print_line(state, start)?;
+        }
+    }
+}
+
 fn run(args: Args) -> Result<(), String> {
     let start = Instant::now();
     let (events, events_rx) = mpsc::channel();
@@ -309,6 +354,9 @@ fn run(args: Args) -> Result<(), String> {
                 let _ = events.send(Event::WatchOver);
             });
             watch(&mut wallet, &mut db, &client, &events_rx, synced, start)
+        }
+        None if args.sync_on_block => {
+            sync_on_block(&mut wallet, &mut db, &client, &events_rx, synced, start)
         }
         None => {
             let _ = events_rx.recv();
