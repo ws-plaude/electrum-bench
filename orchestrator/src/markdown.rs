@@ -8,7 +8,7 @@ use crate::{
     profile::Profile,
     report::{MethodStats, Snapshot},
     results::{CellResults, Measure, Outcome, Results, TrackResults},
-    runner::Runner,
+    runner::{KeepOpen, Runner},
     scenario::{Payment, Run, Scenario},
     stats::Spread,
 };
@@ -226,7 +226,7 @@ fn totals_row(runner: &Runner, scenario: Scenario, outcome: &Outcome) -> Vec<Str
             return row;
         }
     };
-    let measures: Vec<Measure> = runs.iter().map(Run::measure).collect();
+    let measures: Vec<Measure> = runs.iter().map(|run| run.measure(runner)).collect();
     let up = spread_of(&measures, |m| m.wire.bytes_up);
     let down = spread_of(&measures, |m| m.wire.bytes_down);
     let calls = spread_of(&measures, |m| m.wire.calls);
@@ -441,15 +441,15 @@ fn render_breakdown(out: &mut String, track: &TrackResults) {
 
 /// Median bytes down and calls of a cell, or why it has none.
 fn scaling_cells(cell: Option<&CellResults>) -> [String; 2] {
-    match cell.map(|c| &c.outcome) {
-        Some(Outcome::Runs(runs)) => {
-            let measures: Vec<Measure> = runs.iter().map(Run::measure).collect();
+    match cell.map(|c| (c.runner, &c.outcome)) {
+        Some((runner, Outcome::Runs(runs))) => {
+            let measures: Vec<Measure> = runs.iter().map(|run| run.measure(runner)).collect();
             [
                 count(spread_of(&measures, |m| m.wire.bytes_down)),
                 count(spread_of(&measures, |m| m.wire.calls)),
             ]
         }
-        Some(Outcome::NotApplicable(_)) => ["N/A".to_string(), "N/A".to_string()],
+        Some((_, Outcome::NotApplicable(_))) => ["N/A".to_string(), "N/A".to_string()],
         None => ["-".to_string(), "-".to_string()],
     }
 }
@@ -532,13 +532,13 @@ fn live_idle_row(cell: &CellResults) -> Vec<String> {
     row.push(runs.len().to_string());
     match median_open(runs) {
         Some(open) => {
-            let cost = open.cost();
+            let cost = open.cost(runner.keep_open);
             row.extend([
                 num(open.sync_up + open.sync_down),
                 num(open.up_total()),
                 num(open.down_total()),
                 signed(cost.idle_per_hour),
-                signed(cost.per_block),
+                cost.per_block.map_or("-".to_string(), signed),
                 format!("{:.2}", cost.per_hour() / BYTES_PER_MB),
                 format!("{:.1}", cost.per_day() / BYTES_PER_MB),
             ]);
@@ -649,6 +649,19 @@ fn render_live_idle(
          [{METHODOLOGY}]({METHODOLOGY}#live-idle).\n\n",
         BLOCK_INTERVAL.as_secs()
     ));
+    for runner in track.runners() {
+        if let KeepOpen::SyncEvery(interval) = runner.keep_open {
+            out.push_str(&format!(
+                "`{}` is synced by its runner every {} s, the median poll interval of the \
+                 wallets built on it, see [{METHODOLOGY}]({METHODOLOGY}#bdk-poll-interval). Its \
+                 open traffic follows that timer, not the blocks: all of it is idle traffic, \
+                 `bytes per block` is `-` and the extrapolation is its open bytes scaled to an \
+                 hour.\n\n",
+                runner.name,
+                interval.as_secs()
+            ));
+        }
+    }
     for (profile, cells) in profiles {
         out.push_str(&format!("### {} live-idle, {profile}\n\n", track.track));
         let rows: Vec<Vec<String>> = cells.iter().map(|cell| live_idle_row(cell)).collect();
@@ -717,7 +730,7 @@ fn render_standing(out: &mut String, track: &TrackResults) {
                             let Outcome::Runs(runs) = &cell.outcome else {
                                 return None;
                             };
-                            let values = runs.iter().filter_map(|run| read(&run.measure()));
+                            let values = runs.iter().filter_map(|run| read(&run.measure(r)));
                             Some((r.name, median(values.collect())?))
                         })
                         .collect();

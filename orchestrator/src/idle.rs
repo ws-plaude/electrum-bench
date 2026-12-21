@@ -11,12 +11,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::{error::Error, runner::KeepOpen};
 
 /// One empty block is mined this often while the wallet is open.
 pub const BLOCK_INTERVAL: Duration = Duration::from_secs(60);
-/// The seconds from the one a block is mined in on are its window: long
-/// enough for a client that polls every 10 s to see the block and sync.
+/// The seconds from the one a block is mined in on are its window.
 pub const BLOCK_WINDOW_SECS: usize = 40;
 /// Blocks per hour on mainnet, for the extrapolation.
 pub const MAINNET_BLOCKS_PER_HOUR: f64 = 6.0;
@@ -182,7 +181,18 @@ impl Open {
     }
 
     /// The idle rate and the cost of a block, see [`Cost`].
-    pub fn cost(&self) -> Cost {
+    pub fn cost(&self, keep_open: KeepOpen) -> Cost {
+        match keep_open {
+            KeepOpen::Own => self.cost_per_block(),
+            KeepOpen::SyncEvery(_) => Cost {
+                idle_per_hour: (self.up_total() + self.down_total()) as f64 / self.up.len() as f64
+                    * SECS_PER_HOUR,
+                per_block: None,
+            },
+        }
+    }
+
+    fn cost_per_block(&self) -> Cost {
         let in_window = self.in_block_window();
         let (mut other_idle, mut idle_secs, mut other_window, mut window_secs) = (0, 0, 0, 0);
         for (second, in_window) in in_window.into_iter().enumerate() {
@@ -202,28 +212,31 @@ impl Open {
             / self.blocks.len() as f64;
         Cost {
             idle_per_hour: idle_per_sec * SECS_PER_HOUR,
-            per_block,
+            per_block: Some(per_block),
         }
     }
 }
 
-/// What being open costs, in bytes up and down together. Pings and fee
-/// requests are idle wherever they fall; any other element is the block's
-/// when it falls in a block window, idle otherwise.
+/// What being open costs, in bytes up and down together. For a client that
+/// follows the chain on its own, pings and fee requests are idle wherever
+/// they fall; any other element is the block's when it falls in a block
+/// window, idle otherwise. For one synced on a timer, every element is idle.
 #[derive(Debug, Clone, Copy)]
 pub struct Cost {
     /// Pings and fees over the whole time open, plus the other elements of
-    /// the seconds outside every block window, per hour.
+    /// the seconds outside every block window, per hour. Every element for a
+    /// client synced on a timer.
     pub idle_per_hour: f64,
     /// The other elements of the block windows less what their rate outside
-    /// the windows gives for the same seconds, per block.
-    pub per_block: f64,
+    /// the windows gives for the same seconds, per block. `None` for a client
+    /// synced on a timer.
+    pub per_block: Option<f64>,
 }
 
 impl Cost {
     /// Bytes per hour at mainnet pace.
     pub fn per_hour(&self) -> f64 {
-        self.idle_per_hour + MAINNET_BLOCKS_PER_HOUR * self.per_block
+        self.idle_per_hour + MAINNET_BLOCKS_PER_HOUR * self.per_block.unwrap_or_default()
     }
 
     pub fn per_day(&self) -> f64 {

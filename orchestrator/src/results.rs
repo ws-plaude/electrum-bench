@@ -80,7 +80,7 @@ pub struct Results {
 }
 
 impl Run {
-    pub fn measure(&self) -> Measure {
+    pub fn measure(&self, runner: &Runner) -> Measure {
         Measure {
             wire: self.report.wire(),
             sync_ms: self.sync_ms,
@@ -88,7 +88,7 @@ impl Run {
             open_per_hour: self
                 .open
                 .as_ref()
-                .map(|open| open.cost().per_hour().round() as u64),
+                .map(|open| open.cost(runner.keep_open).per_hour().round() as u64),
         }
     }
 }

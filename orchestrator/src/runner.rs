@@ -31,6 +31,8 @@ const STATE_TIMEOUT: Duration = Duration::from_secs(600);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Upper bound of a `--watch` run, the orchestrator closes it earlier.
 const WATCH_SECS: u64 = 3600;
+/// The median poll interval of the wallets built on bdk, see METHODOLOGY.md.
+const BDK_POLL_SECS: u64 = 30;
 
 /// A set of clients compared with each other, its results kept apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,8 +82,19 @@ pub enum AfterSync {
     Wait,
     /// `--watch`: prints every change of its state.
     Watch,
-    /// Stays connected with [`Runner::keep_open_args`].
+    /// Stays connected, kept synced as [`Runner::keep_open`] says.
     KeepOpen,
+}
+
+/// How a client is kept synced in `live-idle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepOpen {
+    /// By the client itself.
+    Own,
+    /// `--sync-every <secs>`: by the runner, on a timer, for a client that
+    /// leaves it to the app. Its open traffic follows the timer, not the
+    /// blocks.
+    SyncEvery(Duration),
 }
 
 /// A shortcut that makes the client watch fewer addresses than the others in
@@ -104,9 +117,7 @@ pub struct Runner {
     /// The fixture key form this client imports.
     pub descriptor: fn(&Keys) -> &str,
     pub extra_args: &'static [&'static str],
-    /// Added in `live-idle`: how the runner keeps the wallet synced while it
-    /// is open, for a client that leaves it to the app.
-    pub keep_open_args: &'static [&'static str],
+    pub keep_open: KeepOpen,
     /// Runs once on the fresh datadir, before the client first starts.
     pub setup: Option<Setup>,
     pub unsupported: &'static [Unsupported],
@@ -122,7 +133,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-bwk",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
-        keep_open_args: &[],
+        keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
         note: "Header scanner off. Subscribes every derived script hash on each start, fetches history and tx bodies only where the status changed, and a block.header per confirmation height for the block time.",
@@ -134,7 +145,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-bwk",
         descriptor: |keys| &keys.multipath,
         extra_args: &["--header-scanner"],
-        keep_open_args: &[],
+        keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
         note: "bwk with its header scanner: syncs and validates the header chain and checks a merkle proof per confirmed tx, over 3 connections.",
@@ -148,7 +159,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-electrum",
         descriptor: |keys| &keys.vpub,
         extra_args: &[],
-        keep_open_args: &[],
+        keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
         note: "Syncs the header chain and checks a merkle proof per tx in both tracks, it cannot be turned off. Pads each write to at least 1024 bytes and pings at random times. Takes a shortcut: it extends its gap only past addresses whose txs have 3 or more confirmations, so right after activity it watches fewer than 20 unused addresses.",
@@ -172,7 +183,7 @@ pub const RUNNERS: &[Runner] = &[
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
         // bdk has no behaviour of its own once synced, see METHODOLOGY.md.
-        keep_open_args: &["--sync-on-block"],
+        keep_open: KeepOpen::SyncEvery(Duration::from_secs(BDK_POLL_SECS)),
         setup: None,
         unsupported: &[],
         note: "Takes a shortcut that misses payments: a reopened wallet only syncs the spks bdk revealed itself, never the gap past them, so a payment past its last handed out address is not seen (restart-gap). Never subscribes: re-requests get_history for every revealed spk each sync, and a merkle proof for its confirmed txs on each start, as the bdk_wallet example keeps no anchor cache across restarts.",
@@ -194,7 +205,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-gdk",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
-        keep_open_args: &[],
+        keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
         note: "SPV off. Subscribes 40 script hashes per keychain on an empty wallet, and opens 3 connections: the wallet, fees at login, one server.ping.",
@@ -206,7 +217,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "sparrow-runner",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
-        keep_open_args: &[],
+        keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
         note: "verifyTransactions off. Account discovery adds get_history on receive 0 to 19 on creation. No sync-done signal: sync ms includes the runner's 2 s quiet window.",
@@ -218,7 +229,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-bluewallet",
         descriptor: |keys| &keys.vpub,
         extra_args: &[],
-        keep_open_args: &[],
+        keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[Unsupported {
             scenario: Scenario::LiveIncoming,
@@ -233,7 +244,7 @@ pub const RUNNERS: &[Runner] = &[
         program: "bench-nunchuk",
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
-        keep_open_args: &[],
+        keep_open: KeepOpen::Own,
         setup: None,
         unsupported: &[],
         note: "libnunchuk with nix/nunchuk.patch. No header or proof checks, a block.header per confirmation height for the block time. Batches its requests to electrs. Takes a shortcut: it does not widen its watch window when a payment lands in it, so past that payment it watches fewer than 20 unused addresses until a rescan.",
@@ -314,9 +325,12 @@ impl Runner {
             AfterSync::Watch => {
                 command.args(["--watch".to_string(), WATCH_SECS.to_string()]);
             }
-            AfterSync::KeepOpen => {
-                command.args(self.keep_open_args);
-            }
+            AfterSync::KeepOpen => match self.keep_open {
+                KeepOpen::Own => {}
+                KeepOpen::SyncEvery(interval) => {
+                    command.args(["--sync-every".to_string(), interval.as_secs().to_string()]);
+                }
+            },
         }
         command.args(self.extra_args);
         let stderr = File::create(&log).map_err(Error::io(&log))?;

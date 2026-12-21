@@ -2,7 +2,7 @@
 //! and one per N/A cell.
 
 use crate::{
-    idle::{Cost, Open},
+    idle::Cost,
     results::{Outcome, Results},
     scenario::Payment,
 };
@@ -38,10 +38,14 @@ pub fn render(results: &Results) -> String {
                 }
                 Outcome::Runs(runs) => {
                     for (n, run) in runs.iter().enumerate() {
-                        let m = run.measure();
-                        let cost = run.open.as_ref().map(Open::cost);
-                        let rounded = |value: fn(&Cost) -> f64| {
-                            cost.map_or(String::new(), |c| format!("{:.0}", value(&c)))
+                        let m = run.measure(cell.runner);
+                        let cost = run
+                            .open
+                            .as_ref()
+                            .map(|open| open.cost(cell.runner.keep_open));
+                        let rounded = |value: fn(&Cost) -> Option<f64>| {
+                            cost.and_then(|c| value(&c))
+                                .map_or(String::new(), |v| format!("{v:.0}"))
                         };
                         out.push_str(&format!(
                             "{key},{},{},{},{},{},{},{},{},{},{},{},{},\n",
@@ -54,9 +58,9 @@ pub fn render(results: &Results) -> String {
                             optional(m.sync_ms),
                             optional(m.elapsed_ms),
                             run.payment.map_or("", Payment::name),
-                            rounded(|c| c.idle_per_hour),
+                            rounded(|c| Some(c.idle_per_hour)),
                             rounded(|c| c.per_block),
-                            rounded(Cost::per_hour),
+                            rounded(|c| Some(c.per_hour())),
                         ));
                     }
                 }
