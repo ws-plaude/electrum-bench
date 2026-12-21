@@ -42,6 +42,8 @@ const IDLE_HEADERS: [&str; 10] = [
     "note",
 ];
 const BYTES_PER_MB: f64 = 1e6;
+const BWK: &str = "bwk";
+const BWK_HEADERS: &str = "bwk-headers";
 /// Added to the totals of a scenario with an incoming payment.
 const PAYMENT_HEADER: &str = "payment";
 const NOTE_HEADER: &str = "note";
@@ -714,8 +716,22 @@ fn render_standing(out: &mut String, track: &TrackResults) {
          live-idle section. Generated from the results like the rest of this report.\n\n",
     );
     let runners = track.runners();
+    standing_table(out, track, &runners);
+    let names: Vec<&str> = runners.iter().map(|r| r.name).collect();
+    if names.contains(&BWK) && names.contains(&BWK_HEADERS) && names.len() > 2 {
+        out.push_str(&format!(
+            "The same without `{BWK}`: how `{BWK_HEADERS}`, which syncs and validates the \
+             header chain and the merkle proofs, does against every other client.\n\n"
+        ));
+        let without: Vec<&Runner> = runners.into_iter().filter(|r| r.name != BWK).collect();
+        standing_table(out, track, &without);
+    }
+}
+
+/// The standing of `runners` against each other, one row per client.
+fn standing_table(out: &mut String, track: &TrackResults, runners: &[&Runner]) {
     let mut rows = Vec::new();
-    for runner in &runners {
+    for runner in runners {
         let mut row = vec![runner.name.to_string()];
         for (_, read) in STANDING_MEASURES {
             let (mut cells, mut best, mut worst_abs, mut worst_ratio) = (0, 0, 0u64, 1.0f64);
