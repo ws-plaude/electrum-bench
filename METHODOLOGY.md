@@ -232,7 +232,8 @@ the whole run on the wire, the 10 minutes open included.
 
 ### Attribution
 
-Each element open is idle traffic or a block's:
+For a client that follows the chain on its own, each element open is idle
+traffic or a block's:
 
 - Pings and fee requests (`server.ping`, `blockchain.estimatefee`,
   `blockchain.relayfee`, `mempool.get_fee_histogram`) are idle wherever they
@@ -240,9 +241,17 @@ Each element open is idle traffic or a block's:
   Several timers run every 60 s, the pace of the blocks, and would otherwise
   land in a block's window or not depending on when the client connected.
 - Any other element is the block's when it falls in the block's window: the
-  40 s from the second the block is mined in. 40 s covers bdk's 10 s ping
-  plus its sync on `large`; every other client reacts within 2 s.
+  40 s from the second the block is mined in. Every such client reacts within
+  2 s; the subtraction below keeps the rest of the window from counting idle
+  traffic as the block's.
 - Any other element outside every window is idle.
+
+bdk is synced by its runner on a timer, whatever the chain does (see
+[bdk poll interval](#bdk-poll-interval)): its traffic follows the clock, not
+the blocks, and a window would catch one or two of its syncs depending on
+where the timer falls against the block. Every element it sends or receives
+while open is idle, it has no bytes per block, and its MB/h is its open bytes
+scaled from the 600 s to an hour.
 
 From these:
 
@@ -254,7 +263,8 @@ From these:
   by the number of blocks. The subtraction removes what a client sends inside
   a window anyway, GDK's header poll every 2 s.
 - **MB/h at 6 blocks/h**: idle bytes/h plus 6 times bytes per block, the
-  mainnet pace. **MB per 24 h** is 24 times that. 1 MB is 1,000,000 bytes.
+  mainnet pace, idle bytes/h alone for bdk. **MB per 24 h** is 24 times
+  that. 1 MB is 1,000,000 bytes.
 
 The report's row and chart line for a cell come from its median run by open
 bytes, run-1 when the cell has one run.
@@ -276,21 +286,18 @@ from the traces:
 | bwk | `server.ping` every 60 s (`PING_INTERVAL` in `electrum/src/client/mod.rs` of bwk) | nothing: with the header scanner off it does not subscribe headers, and an empty block changes no script hash status |
 | bwk-headers | the same ping on each of its 3 connections | the header notification of its header follower, which carries the header |
 | electrum | `server.ping` after a random delay of 0 to 300 s, sometimes followed by more (`Interface.ping`, `_maybe_send_noise` in `interface.py`); 6 `estimatefee` and a `mempool.get_fee_histogram` every 60 s (`request_fee_estimates`), each padded to 1 KB up | the header notification. The first blocks also subscribe new addresses (5 on `small` at the 2nd block, 24 on `large` at the 1st and 2nd): the fixture's last txs reach 3 confirmations and Electrum extends its addresses past them (`address_is_old`) |
-| bdk | none of its own, see below | none of its own, see below |
+| bdk | none of its own: the runner syncs the revealed spks every 30 s, see below the table | nothing: the next timer sync reads the new tip |
 | gdk | `blockchain.headers.subscribe` every 2 s, as a request | the header notification |
 | sparrow | `server.ping`, 8 `estimatefee` and a `mempool.get_fee_histogram` every 60 s | the header notification |
 | bluewallet | `server.ping` from rn-electrum-client's keepalive, then nothing, see below | the header notification, which the app does not read |
 | nunchuk | `server.ping` every 5 s (`interval_` in `src/backend/electrum/client.cpp`) | the header notification |
 
 **bdk** has no behaviour of its own once synced: `bdk_electrum` syncs when
-the app calls it. The runner takes the cheapest app behaviour that still
-follows the chain: `sync` of the revealed spks on each new block, and nothing
-else (`bench-bdk --sync-on-block`). `electrum_client` reads the socket only
-during a call, so a header notification is seen only at the next request
-(`ping` is documented as the call for it): the runner pings every 10 s and
-syncs when a header notification came. 10 s is an app choice, not bdk's.
-`live-incoming` keeps its `--watch` backoff: syncing on blocks only would
-never show the payment in the mempool.
+the app calls it. The wallets built on it poll on a timer, so the runner does
+what they do: a `sync` of the revealed spks every 30 s from the start of the
+last one, and nothing else (`bench-bdk --sync-every 30`). 30 s is the median
+of their timers, see [bdk poll interval](#bdk-poll-interval). `live-incoming`
+keeps its `--watch` backoff.
 
 **bluewallet** does not refresh while open: no timer, and the header
 notifications its connection subscribes to are never read. The runner stays
@@ -302,6 +309,36 @@ or less after the last call, it sends nothing and stops for good. How many
 pings come before that depends on timing: 11 on `small` and 31 on `large` in
 the committed run, none after the third minute.
 
+### bdk poll interval
+
+How often the wallets built on bdk with an Electrum or Esplora backend sync
+an open wallet, by default, from their source at the pinned version:
+
+| project | version | backend | interval | what a poll syncs | source |
+| --- | --- | --- | --- | --- | --- |
+| Liana (lianad) | v16.0 | Electrum (bdk_electrum), or bitcoind | 30 s | every spk of the index, the revealed ones and a lookahead of 30 | [`config.rs#L79-L81`](https://github.com/wizardsardine/liana/blob/v16.0/lianad/src/config.rs#L79-L81), [`electrum/mod.rs#L145-L151`](https://github.com/wizardsardine/liana/blob/v16.0/lianad/src/bitcoin/electrum/mod.rs#L145-L151) |
+| LDK Node | v0.7.0 | Electrum or Esplora, or bitcoind | 80 s | the revealed spks (`start_sync_with_revealed_spks`) | [`config.rs#L26`](https://github.com/lightningdevkit/ldk-node/blob/v0.7.0/src/config.rs#L26), [`wallet/mod.rs#L93-L95`](https://github.com/lightningdevkit/ldk-node/blob/v0.7.0/src/wallet/mod.rs#L93-L95) |
+| Bitkey app | app/2026.19.0 | Electrum (bdk-ffi `ElectrumClient`) | 10 s, in the foreground only | the revealed spks and a lookahead of 25 per keychain | [`BitcoinWalletSyncFrequency.kt#L14`](https://github.com/proto-at-block/bitkey/blob/b0e023281acca7e65b10e7c2a3c109b92c58f32e/app/domain/wallet/impl/src/commonMain/kotlin/build/wallet/bitcoin/transactions/BitcoinWalletSyncFrequency.kt#L14) |
+| Mutiny | v1.7.13 | Esplora | 60 s | the unused spks and the unconfirmed txids | [`nodemanager.rs#L589-L593`](https://github.com/MutinyWallet/mutiny-node/blob/v1.7.13/mutiny-core/src/nodemanager.rs#L589-L593) |
+| Proton Wallet | flutter-app `d5be961b` | Esplora (its own client, based on bdk's) | no timer: one sync per new block, the tip checked about every 30 s | the revealed spks, its utxos and unconfirmed txids | [`home.viewmodel.dart#L403-L410`](https://github.com/ProtonWallet/flutter-app/blob/d5be961bbcc9db87da905e50ef4971c87ba15431/lib/scenes/home.v3/home.viewmodel.dart#L403-L410) |
+| Bull Bitcoin mobile | v6.16.0 | Electrum (bdk_flutter) | no timer: on start, navigation, resume and pull to refresh | a `full_scan` | [`sync_coordinator.dart#L61`](https://github.com/SatoshiPortal/bullbitcoin-mobile/blob/v6.16.0/lib/core/sync/sync_coordinator.dart#L61) |
+
+The Fedimint gateway runs a fork of LDK Node with the same 80 s default
+([`config.rs#L26`](https://github.com/fedimint/ldk-node/blob/92c9c58dd05804be06f71eb3e4e64cecaf753943/src/config.rs#L26)),
+counted once with it. Padawan wallet, bdk-cli and the bdk examples sync on a
+user action or once, with no timer.
+
+The runner uses the median of the Electrum wallets with a timer: Liana 30 s,
+LDK Node 80 s and Bitkey 10 s give 30 s. The median rather than the mean,
+40 s: both ends are not what an idle open wallet does, Bitkey syncs every 10 s
+only while the app is on screen, and LDK Node is a Lightning node whose
+on-chain wallet is secondary. Adding Mutiny's 60 s on Esplora gives 45 s,
+median or mean.
+
+The runner syncs the revealed spks only, as LDK Node does: Liana and Bitkey
+also sync a lookahead past them on each poll, and cost more per poll than
+the runner does.
+
 ### Limits
 
 - The duration is real time, and 10 minutes is short against timers of up to
@@ -311,6 +348,9 @@ the committed run, none after the third minute.
 - The extrapolation assumes the 10 minutes repeat: a client whose behaviour
   changes after a while (BlueWallet's keepalive, Electrum's address extension
   on the first blocks) is over or under counted.
+- bdk's timer syncs see a new block every 60 s instead of every 600 s on
+  mainnet: the syncs right after a block, which read the new tip, are over
+  counted in its MB/h.
 - Server behaviour is electrs 0.12's: a server pushing more, or less, changes
   the numbers of every client.
 
@@ -415,8 +455,8 @@ the call returning with the expected balance. Plain TCP, no TLS feature.
 - No mempool signal: under `--watch` it syncs again after a delay doubling from
   1 s to 32 s, back to 1 s on a change or a new block. `live-incoming` traffic
   depends on where the incoming tx falls in that schedule.
-- In `live-idle`, `--sync-on-block` instead: a ping every 10 s and a sync on
-  each new block, see [live-idle](#per-client).
+- In `live-idle`, `--sync-every 30` instead: a sync of the revealed spks
+  every 30 s, see [bdk poll interval](#bdk-poll-interval).
 - Runner elapsed counts from process start.
 
 ### gdk
