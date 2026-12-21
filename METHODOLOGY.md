@@ -144,7 +144,10 @@ The committed run under `results/` ran 36 bench processes, one per track,
 client and profile, 12 at a time on a 20-core machine. Times were measured
 under that load; bytes and calls do not depend on it. Each cell has 3 runs,
 except nunchuk on `large`: 1 run, since its first sync alone takes close to a
-minute under load. The `runs` column of each table gives the count.
+minute under load. The `runs` column of each table gives the count. bwk and
+bwk-headers were then rerun at their new pin, 12 processes at a time (one per
+track and profile, and one per track and `live-idle` profile); the other
+clients' results are kept from that run.
 
 ### Missed payments
 
