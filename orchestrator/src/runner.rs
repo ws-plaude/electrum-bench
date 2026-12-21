@@ -131,6 +131,15 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
     },
+    Runner {
+        name: "gdk",
+        tracks: &[Track::Main],
+        program: "bench-gdk",
+        descriptor: |keys| &keys.multipath,
+        extra_args: &[],
+        setup: None,
+        unsupported: &[],
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
