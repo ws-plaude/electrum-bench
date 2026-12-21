@@ -218,6 +218,20 @@ fn run_cell(
     Ok(attributed)
 }
 
+/// A cell the client cannot run, as written to `na.json`.
+#[derive(serde::Serialize)]
+struct NotApplicable {
+    reason: &'static str,
+}
+
+/// Records a cell the client cannot run as N/A, with its reason.
+fn skip_cell(label: &str, reason: &'static str, out: &Path) -> Result<(), Error> {
+    fs::create_dir_all(out).map_err(Error::io(out))?;
+    write_json(&out.join("na.json"), &NotApplicable { reason })?;
+    println!("{label}: N/A ({reason})");
+    Ok(())
+}
+
 fn run_matrix(args: &Args, rev: &str, work: &Path) -> Result<bool, Error> {
     let keys = Keys::derive()?;
     let rev_dir = args.results.join(rev);
@@ -244,6 +258,15 @@ fn run_matrix(args: &Args, rev: &str, work: &Path) -> Result<bool, Error> {
         let profile_work = work.join(profile.name());
         let chain = profile::build(profile, &keys, &profile_work.join("template"))?;
         for (runner, scenario) in cells {
+            let cell_out = out
+                .join(runner.name)
+                .join(scenario.name())
+                .join(profile.name());
+            let label = format!("{:<14} {:<15} {profile:<7}", runner.name, scenario.name());
+            if let Some(reason) = runner.unsupported_reason(scenario) {
+                skip_cell(&label, reason, &cell_out)?;
+                continue;
+            }
             let cell = Cell {
                 keys: &keys,
                 runner,
@@ -251,11 +274,6 @@ fn run_matrix(args: &Args, rev: &str, work: &Path) -> Result<bool, Error> {
                 chain: &chain,
             };
             let cell_work = profile_work.join(runner.name).join(scenario.name());
-            let cell_out = out
-                .join(runner.name)
-                .join(scenario.name())
-                .join(profile.name());
-            let label = format!("{:<14} {:<15} {profile:<7}", runner.name, scenario.name());
             attributed &= run_cell(&cell, &label, args.repeat, &cell_work, &cell_out)?;
         }
     }

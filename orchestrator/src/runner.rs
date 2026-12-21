@@ -25,7 +25,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{error::Error, fixture::Keys, wait};
+use crate::{error::Error, fixture::Keys, scenario::Scenario, wait};
 
 const STATE_TIMEOUT: Duration = Duration::from_secs(600);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -73,6 +73,12 @@ impl FromStr for Track {
 /// Prepares a client's fresh datadir.
 pub type Setup = fn(&Path) -> Result<(), Error>;
 
+/// A scenario the client cannot run, reported as N/A with its reason.
+pub struct Unsupported {
+    pub scenario: Scenario,
+    pub reason: &'static str,
+}
+
 pub struct Runner {
     pub name: &'static str,
     pub tracks: &'static [Track],
@@ -82,6 +88,7 @@ pub struct Runner {
     pub extra_args: &'static [&'static str],
     /// Runs once on the fresh datadir, before the client first starts.
     pub setup: Option<Setup>,
+    pub unsupported: &'static [Unsupported],
 }
 
 pub const RUNNERS: &[Runner] = &[
@@ -92,6 +99,7 @@ pub const RUNNERS: &[Runner] = &[
         descriptor: |keys| &keys.multipath,
         extra_args: &[],
         setup: None,
+        unsupported: &[],
     },
     Runner {
         name: "bwk-headers",
@@ -100,6 +108,7 @@ pub const RUNNERS: &[Runner] = &[
         descriptor: |keys| &keys.multipath,
         extra_args: &["--header-scanner"],
         setup: None,
+        unsupported: &[],
     },
 ];
 
@@ -126,6 +135,14 @@ impl Runner {
             .iter()
             .find(|r| r.name == name)
             .ok_or_else(|| Error::Args(format!("unknown client: {name}")))
+    }
+
+    /// Why the client cannot run `scenario`, if it cannot.
+    pub fn unsupported_reason(&self, scenario: Scenario) -> Option<&'static str> {
+        self.unsupported
+            .iter()
+            .find(|u| u.scenario == scenario)
+            .map(|u| u.reason)
     }
 
     /// Starts the client against `server`, its stderr in `log`.
