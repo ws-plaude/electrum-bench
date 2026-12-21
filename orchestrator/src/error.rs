@@ -6,6 +6,8 @@ pub enum Error {
     Args(String),
     #[error("ELECTRUM_BENCH_REV is not set, run through `nix run .#bench` or `nix develop`")]
     NoRev,
+    #[error("ELECTRUM_BENCH_VERSIONS is not set, run through `nix run .#bench` or `nix develop`")]
+    NoVersions,
     #[error("io error on {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
     #[error("cannot start {program}: {source}")]

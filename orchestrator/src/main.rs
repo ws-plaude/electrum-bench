@@ -7,6 +7,7 @@ mod mitm;
 mod node;
 mod profile;
 mod report;
+mod results;
 mod runner;
 mod scenario;
 mod stats;
@@ -23,12 +24,15 @@ use crate::{
     fixture::Keys,
     profile::Profile,
     report::Wire,
+    results::{MATRIX_FILE, Matrix, VERSIONS_FILE},
     runner::{RUNNERS, Runner, Track},
     scenario::{Cell, Scenario},
     stats::Spread,
 };
 
 const REV_VAR: &str = "ELECTRUM_BENCH_REV";
+/// A JSON file naming the version of every pinned piece, written by the flake.
+const VERSIONS_VAR: &str = "ELECTRUM_BENCH_VERSIONS";
 const DEFAULT_REPEAT: usize = 5;
 const LOCAL: &str = "local";
 
@@ -244,7 +248,19 @@ fn run_matrix(args: &Args, rev: &str, work: &Path) -> Result<bool, Error> {
     let rev_dir = args.results.join(rev);
     fs::create_dir_all(&rev_dir).map_err(Error::io(&rev_dir))?;
     write_json(&rev_dir.join("fixture.json"), &keys)?;
+    let versions = PathBuf::from(std::env::var(VERSIONS_VAR).map_err(|_| Error::NoVersions)?);
+    // Read and written rather than copied: a copy keeps the read-only mode
+    // of the store file, and the next run could not replace it.
+    let raw = fs::read(&versions).map_err(Error::io(&versions))?;
+    let versions_out = rev_dir.join(VERSIONS_FILE);
+    fs::write(&versions_out, raw).map_err(Error::io(&versions_out))?;
     let out = rev_dir.join(args.track.name()).join(&args.server);
+    fs::create_dir_all(&out).map_err(Error::io(&out))?;
+    let matrix = Matrix {
+        date: time::OffsetDateTime::now_utc().date().to_string(),
+        repeat: args.repeat,
+    };
+    write_json(&out.join(MATRIX_FILE), &matrix)?;
 
     let mut attributed = true;
     for &profile in &args.profiles {
