@@ -1,0 +1,3 @@
+{
+  "reason": "no live detection: the app only syncs on launch, pull-to-refresh or its own push notifications"
+}

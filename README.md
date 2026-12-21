@@ -19,8 +19,10 @@ reopen sync skips the gap past the addresses it handed out and misses
 payments there, see `restart-gap`. The standing tables at the top of
 [REPORT.md](REPORT.md) are generated from the results.
 
-On the headers track (bwk with its header scanner against Electrum), bwk is
-behind on round-trips on the medium and large first syncs.
+On the headers track (bwk with its header scanner against Electrum), bwk has
+the lowest bytes up, round-trips and sync time in all 24 cells, and on bytes
+down and calls is the lowest in 18 cells and within 3% and 2% of Electrum in
+the others.
 
 Everything is pinned by the flake, so the same revision gives the same bytes
 and calls on any machine. The published numbers are in [REPORT.md](REPORT.md),
