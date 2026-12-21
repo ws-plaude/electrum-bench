@@ -4,6 +4,7 @@ use std::{
     fmt, fs,
     path::{Path, PathBuf},
     str::FromStr,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -13,13 +14,20 @@ use crate::{
     fixture::Keys,
     mitm::Mitm,
     node::{Bitcoind, Electrs},
-    profile::{Chain, Expected, INCOMING_SAT, Profile},
+    profile::{Chain, Expected, INCOMING_SAT, Incoming, Profile},
     report::Snapshot,
-    runner::{Runner, State},
+    runner::{Client, Reached, Runner, State},
 };
 
 /// Blocks mined while the client is closed in `restart-blocks`.
 const RESTART_BLOCKS: u32 = 6;
+/// A client that shows no payment while the proxy is idle this long has
+/// missed it. Longer than the 32 s bdk waits between two syncs under
+/// `--watch`.
+const MISS_QUIET: Duration = Duration::from_secs(35);
+/// A client that shows no payment this long has missed it, idle or not.
+const MISS_TIMEOUT: Duration = Duration::from_secs(60);
+const POLL: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scenario {
@@ -28,16 +36,18 @@ pub enum Scenario {
     RestartIdle,
     RestartBlocks,
     RestartNewtx,
+    RestartGap,
     LiveIncoming,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 6] = [
+    pub const ALL: [Scenario; 7] = [
         Scenario::InitialEmpty,
         Scenario::InitialFunded,
         Scenario::RestartIdle,
         Scenario::RestartBlocks,
         Scenario::RestartNewtx,
+        Scenario::RestartGap,
         Scenario::LiveIncoming,
     ];
 
@@ -48,6 +58,7 @@ impl Scenario {
             Scenario::RestartIdle => "restart-idle",
             Scenario::RestartBlocks => "restart-blocks",
             Scenario::RestartNewtx => "restart-newtx",
+            Scenario::RestartGap => "restart-gap",
             Scenario::LiveIncoming => "live-incoming",
         }
     }
@@ -60,6 +71,23 @@ impl Scenario {
             Scenario::InitialEmpty => profile == Profile::Empty,
             Scenario::InitialFunded => profile != Profile::Empty,
             _ => true,
+        }
+    }
+
+    /// Where the scenario's incoming payment goes, if it has one.
+    pub fn incoming(self) -> Option<Incoming> {
+        match self {
+            Scenario::LiveIncoming => Some(Incoming::NextUnused),
+            _ => self.paid_while_closed(),
+        }
+    }
+
+    /// Where the payment sent while the client is closed goes, if one is.
+    fn paid_while_closed(self) -> Option<Incoming> {
+        match self {
+            Scenario::RestartNewtx => Some(Incoming::NextUnused),
+            Scenario::RestartGap => Some(Incoming::InGap),
+            _ => None,
         }
     }
 
@@ -95,14 +123,41 @@ pub struct Mark {
     pub secs: f64,
 }
 
+/// Whether the client showed the scenario's incoming payment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Payment {
+    Seen,
+    Missed,
+}
+
+impl Payment {
+    pub fn name(self) -> &'static str {
+        match self {
+            Payment::Seen => "seen",
+            Payment::Missed => "missed",
+        }
+    }
+
+    fn of(reached: &Option<Reached>) -> Self {
+        match reached {
+            Some(_) => Payment::Seen,
+            None => Payment::Missed,
+        }
+    }
+}
+
 /// One measured run, as written to `run-N.json`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Run {
     pub expected: Expected,
-    /// From the client's first connection to the proxy to its first state
-    /// line, on the orchestrator's clock: the same span for every client,
-    /// whatever its runner counts in `elapsed_ms`.
-    pub sync_ms: u64,
+    /// From the client's first connection to the proxy to its state line with
+    /// the expected balance, on the orchestrator's clock: the same span for
+    /// every client, whatever its runner counts in `elapsed_ms`. `None` when
+    /// the client missed the payment that balance holds.
+    pub sync_ms: Option<u64>,
+    /// `None` when the scenario has no incoming payment.
+    pub payment: Option<Payment>,
     pub states: Vec<State>,
     pub marks: Vec<Mark>,
     pub report: Snapshot,
@@ -149,40 +204,46 @@ impl Cell<'_> {
         if self.scenario.reopens() {
             self.sync_unmeasured(&server.electrs.addr(), &datadir, &dir.join("setup"))?;
         }
-        let balance = match self.scenario {
-            Scenario::RestartBlocks => {
-                server.mine(self.chain, RESTART_BLOCKS)?;
-                balance
-            }
-            Scenario::RestartNewtx => {
-                self.chain.send_incoming(&server.bitcoind)?;
-                server.mine(self.chain, 1)?;
-                balance + INCOMING_SAT
-            }
-            _ => balance,
-        };
+        if self.scenario == Scenario::RestartBlocks {
+            server.mine(self.chain, RESTART_BLOCKS)?;
+        }
+        let live = self.scenario == Scenario::LiveIncoming;
+        let paid_closed = self.scenario.paid_while_closed();
+        if let Some(to) = paid_closed {
+            self.chain.send_incoming(&server.bitcoind, to)?;
+            server.mine(self.chain, 1)?;
+        }
 
         let measured = dir.join("measured");
         let mitm = Mitm::start(&server.electrs.addr(), &measured)?;
+        let expected = balance + paid_closed.map_or(0, |_| INCOMING_SAT);
         let mut client = self.runner.start(
             self.keys,
             mitm.addr(),
             &datadir,
-            Some(balance),
-            self.scenario == Scenario::LiveIncoming,
+            Some(expected),
+            live,
             measured.join("client.log"),
         )?;
-        let synced = client.wait_state("the expected balance", |s| s.balance == balance)?;
-        let synced_secs = mitm.secs_at(synced.at);
+        let synced = match paid_closed {
+            Some(_) => wait_payment(&mut client, &mitm, "the incoming tx", |s| {
+                s.balance == expected
+            })?,
+            None => Some(client.wait_state("the expected balance", |s| s.balance == expected)?),
+        };
+        let synced_secs = synced.as_ref().map(|r| mitm.secs_at(r.at));
+        let mut payment = paid_closed.map(|_| Payment::of(&synced));
         let mut marks = Vec::new();
-        if self.scenario == Scenario::LiveIncoming {
+        if live {
+            let synced = synced.as_ref().expect("waited for with wait_state");
             mitm.wait_quiet()?;
             marks.push(Mark {
                 label: "incoming-sent".to_string(),
                 secs: mitm.elapsed_secs(),
             });
-            self.chain.send_incoming(&server.bitcoind)?;
-            client.wait_state("the incoming tx in its mempool", |s| {
+            self.chain
+                .send_incoming(&server.bitcoind, Incoming::NextUnused)?;
+            wait_payment(&mut client, &mitm, "the incoming tx in its mempool", |s| {
                 s.tx_count == synced.state.tx_count + 1
             })?;
             marks.push(Mark {
@@ -190,16 +251,20 @@ impl Cell<'_> {
                 secs: mitm.elapsed_secs(),
             });
             server.mine(self.chain, 1)?;
-            client.wait_state("the incoming tx confirmed", |s| {
+            let confirmed = wait_payment(&mut client, &mitm, "the incoming tx confirmed", |s| {
                 s.balance == balance + INCOMING_SAT
             })?;
+            payment = Some(Payment::of(&confirmed));
         }
         mitm.wait_quiet()?;
         let report = mitm.stop()?;
         let states = client.stop()?;
         let run = Run {
             expected: self.chain.expected,
-            sync_ms: self.sync_ms(&report, synced_secs)?,
+            sync_ms: synced_secs
+                .map(|secs| self.sync_ms(&report, secs))
+                .transpose()?,
+            payment,
             states,
             marks,
             report,
@@ -241,4 +306,25 @@ impl Cell<'_> {
         client.stop()?;
         Ok(())
     }
+}
+
+/// Waits for a state matching `reached` after an incoming payment, `None`
+/// once the client has missed it: the proxy idle for [`MISS_QUIET`] since the
+/// later of now and the client's last state line, or [`MISS_TIMEOUT`] passed.
+fn wait_payment(
+    client: &mut Client,
+    mitm: &Mitm,
+    what: &str,
+    reached: impl Fn(&State) -> bool,
+) -> Result<Option<Reached>, Error> {
+    let start = Instant::now();
+    let mut activity = mitm.activity()?;
+    while activity.idle()? < MISS_QUIET && start.elapsed() < MISS_TIMEOUT {
+        match client.next_state(what, POLL)? {
+            Some(line) if reached(&line.state) => return Ok(Some(line)),
+            Some(_) => activity.reset(),
+            None => {}
+        }
+    }
+    Ok(None)
 }

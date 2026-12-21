@@ -28,7 +28,7 @@ use crate::{
     report::Wire,
     results::{MATRIX_FILE, Matrix, NA_FILE, NotApplicable, VERSIONS_FILE, run_file},
     runner::{RUNNERS, Runner, Track},
-    scenario::{Cell, Scenario},
+    scenario::{Cell, Payment, Scenario},
     stats::Spread,
 };
 
@@ -87,7 +87,7 @@ OPTIONS:
 CLIENTS:     main: bwk, electrum, bdk, gdk, sparrow, bluewallet, nunchuk
              headers: bwk-headers, electrum
 SCENARIOS:   initial-empty, initial-funded, restart-idle, restart-blocks,
-             restart-newtx, live-incoming
+             restart-newtx, restart-gap, live-incoming
 PROFILES:    empty, small, medium, large
 "
 }
@@ -200,25 +200,47 @@ fn drifts(wires: &[Wire]) -> bool {
     wires.iter().any(|w| key(w) != key(&wires[0]))
 }
 
-fn timing(values: &[u64]) -> String {
-    let s = Spread::of(values.iter().copied()).expect("a cell holds at least one run");
-    format!("{}ms ({}..{})", s.median, s.min, s.max)
+/// The spread of the runs that have a time, `-` when none has.
+fn timing(values: &[Option<u64>]) -> String {
+    match Spread::of(values.iter().flatten().copied()) {
+        Some(s) => format!("{}ms ({}..{})", s.median, s.min, s.max),
+        None => "-".to_string(),
+    }
+}
+
+/// How many runs missed the scenario's incoming payment, if it has one.
+fn missed(payments: &[Option<Payment>]) -> String {
+    if payments.iter().all(Option::is_none) {
+        return String::new();
+    }
+    let missed = payments
+        .iter()
+        .filter(|p| **p == Some(Payment::Missed))
+        .count();
+    format!(" missed {missed}/{}", payments.len())
 }
 
 /// Prints one line per cell, and every repeat when they drift.
-fn summarize(label: &str, wires: &[Wire], sync_ms: &[u64], elapsed_ms: &[u64]) {
+fn summarize(
+    label: &str,
+    wires: &[Wire],
+    sync_ms: &[Option<u64>],
+    elapsed_ms: &[Option<u64>],
+    payments: &[Option<Payment>],
+) {
     let w = wires[0];
     let rtt_min = wires.iter().map(|w| w.round_trips).min().unwrap_or(0);
     let rtt_max = wires.iter().map(|w| w.round_trips).max().unwrap_or(0);
     let drift = if drifts(wires) { "  DRIFT" } else { "" };
     println!(
-        "{label}: up {} down {} calls {} rtt {rtt_min}..{rtt_max} conns {} sync {} elapsed {}{drift}",
+        "{label}: up {} down {} calls {} rtt {rtt_min}..{rtt_max} conns {} sync {} elapsed {}{}{drift}",
         w.bytes_up,
         w.bytes_down,
         w.calls,
         w.connections,
         timing(sync_ms),
         timing(elapsed_ms),
+        missed(payments),
     );
     if !drift.is_empty() {
         for (n, w) in wires.iter().enumerate() {
@@ -254,6 +276,7 @@ fn run_cell(
     let mut wires = Vec::with_capacity(repeat);
     let mut sync_ms = Vec::with_capacity(repeat);
     let mut elapsed_ms = Vec::with_capacity(repeat);
+    let mut payments = Vec::with_capacity(repeat);
     let mut attributed = true;
     for n in 1..=repeat {
         let dir = work.join(format!("run-{n}"));
@@ -272,10 +295,11 @@ fn run_cell(
         }
         wires.push(wire);
         sync_ms.push(run.sync_ms);
-        elapsed_ms.push(run.states.first().map_or(0, |s| s.elapsed_ms));
+        elapsed_ms.push(run.states.first().map(|s| s.elapsed_ms));
+        payments.push(run.payment);
         fs::remove_dir_all(&dir).map_err(Error::io(&dir))?;
     }
-    summarize(label, &wires, &sync_ms, &elapsed_ms);
+    summarize(label, &wires, &sync_ms, &elapsed_ms, &payments);
     Ok(attributed)
 }
 

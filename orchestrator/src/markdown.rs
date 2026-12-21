@@ -7,7 +7,7 @@ use crate::{
     report::{MethodStats, Snapshot},
     results::{CellResults, Measure, Outcome, Results, TrackResults},
     runner::Runner,
-    scenario::{Run, Scenario},
+    scenario::{Payment, Run, Scenario},
     stats::Spread,
 };
 
@@ -15,7 +15,7 @@ const METHODOLOGY: &str = "METHODOLOGY.md";
 /// The scenarios broken down per method, and followed across profiles.
 const DETAILED: [Scenario; 2] = [Scenario::InitialFunded, Scenario::RestartIdle];
 const FUNDED: [Profile; 3] = [Profile::Small, Profile::Medium, Profile::Large];
-const TOTALS_HEADERS: [&str; 10] = [
+const TOTALS_HEADERS: [&str; 9] = [
     "client",
     "runs",
     "bytes up",
@@ -25,8 +25,10 @@ const TOTALS_HEADERS: [&str; 10] = [
     "conns",
     "sync ms",
     "runner ms",
-    "note",
 ];
+/// Added to the totals of a scenario with an incoming payment.
+const PAYMENT_HEADER: &str = "payment";
+const NOTE_HEADER: &str = "note";
 
 /// How the per-method breakdown groups Electrum methods.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,14 +107,12 @@ fn count(spread: Spread) -> String {
     }
 }
 
-/// A duration: its median, then `(min..max)`.
-fn timing(spread: Spread) -> String {
-    format!(
-        "{} ({}..{})",
-        num(spread.median),
-        num(spread.min),
-        num(spread.max)
-    )
+/// A duration over the runs that have one: its median, then `(min..max)`.
+fn timing(values: impl IntoIterator<Item = Option<u64>>) -> String {
+    match Spread::of(values.into_iter().flatten()) {
+        Some(s) => format!("{} ({}..{})", num(s.median), num(s.min), num(s.max)),
+        None => "-".to_string(),
+    }
 }
 
 fn spread_of<T>(items: &[T], value: impl Fn(&T) -> u64) -> Spread {
@@ -158,12 +158,43 @@ fn render_header(out: &mut String, results: &Results) {
     table(out, &["piece", "version"], &rows);
 }
 
-fn totals_row(runner: &Runner, outcome: &Outcome) -> Vec<String> {
+/// Whether the runs showed the incoming payment, and for the ones that missed
+/// it, the last state their client reported.
+fn payment_cell(runs: &[Run]) -> String {
+    let missed: Vec<&Run> = runs
+        .iter()
+        .filter(|r| r.payment == Some(Payment::Missed))
+        .collect();
+    if missed.is_empty() {
+        return "seen".to_string();
+    }
+    let mut last_states = BTreeSet::new();
+    for run in &missed {
+        last_states.insert(match run.states.last() {
+            Some(s) => format!("{} sat, {} txs", num(s.balance), s.tx_count),
+            None => "no state".to_string(),
+        });
+    }
+    let last_states = last_states.into_iter().collect::<Vec<_>>().join("; ");
+    if missed.len() == runs.len() {
+        format!("missed (last reported: {last_states})")
+    } else {
+        format!(
+            "seen {}, missed {} (last reported: {last_states})",
+            runs.len() - missed.len(),
+            missed.len()
+        )
+    }
+}
+
+fn totals_row(runner: &Runner, scenario: Scenario, outcome: &Outcome) -> Vec<String> {
+    let paid = scenario.incoming().is_some();
     let runs = match outcome {
         Outcome::Runs(runs) => runs,
         Outcome::NotApplicable(reason) => {
             let mut row = vec![runner.name.to_string()];
-            row.extend(vec!["-".to_string(); TOTALS_HEADERS.len() - 2]);
+            let empty = TOTALS_HEADERS.len() - 1 + usize::from(paid);
+            row.extend(vec!["-".to_string(); empty]);
             row.push(format!("N/A: {reason}"));
             return row;
         }
@@ -172,8 +203,9 @@ fn totals_row(runner: &Runner, outcome: &Outcome) -> Vec<String> {
     let up = spread_of(&measures, |m| m.wire.bytes_up);
     let down = spread_of(&measures, |m| m.wire.bytes_down);
     let calls = spread_of(&measures, |m| m.wire.calls);
-    let drift = !(up.is_stable() && down.is_stable() && calls.is_stable());
-    vec![
+    let same_payment = runs.iter().all(|r| r.payment == runs[0].payment);
+    let drift = !(up.is_stable() && down.is_stable() && calls.is_stable() && same_payment);
+    let mut row = vec![
         runner.name.to_string(),
         runs.len().to_string(),
         count(up),
@@ -181,10 +213,14 @@ fn totals_row(runner: &Runner, outcome: &Outcome) -> Vec<String> {
         count(calls),
         count(spread_of(&measures, |m| m.wire.round_trips)),
         count(spread_of(&measures, |m| m.wire.connections as u64)),
-        timing(spread_of(&measures, |m| m.sync_ms)),
-        timing(spread_of(&measures, |m| m.elapsed_ms)),
-        if drift { "DRIFT" } else { "" }.to_string(),
-    ]
+        timing(measures.iter().map(|m| m.sync_ms)),
+        timing(measures.iter().map(|m| m.elapsed_ms)),
+    ];
+    if paid {
+        row.push(payment_cell(runs));
+    }
+    row.push(if drift { "DRIFT" } else { "" }.to_string());
+    row
 }
 
 fn render_totals(out: &mut String, track: &TrackResults) {
@@ -194,7 +230,9 @@ fn render_totals(out: &mut String, track: &TrackResults) {
          Bytes and calls are one value when every repeat agrees, `min..max` and DRIFT \
          otherwise. Times are in ms, median then `(min..max)`: `sync` is measured by the \
          orchestrator the same way for every client, `runner` is what the runner itself \
-         reports. See [{METHODOLOGY}]({METHODOLOGY}#measurement).\n\n"
+         reports. In a scenario with an incoming payment, `payment` says whether the client \
+         showed it, see [{METHODOLOGY}]({METHODOLOGY}#missed-payments). See \
+         [{METHODOLOGY}]({METHODOLOGY}#measurement).\n\n"
     ));
     for scenario in Scenario::ALL {
         for profile in Profile::ALL {
@@ -202,13 +240,18 @@ fn render_totals(out: &mut String, track: &TrackResults) {
                 .runners()
                 .into_iter()
                 .filter_map(|runner| track.cell(runner, scenario, profile))
-                .map(|cell| totals_row(cell.runner, &cell.outcome))
+                .map(|cell| totals_row(cell.runner, scenario, &cell.outcome))
                 .collect();
             if rows.is_empty() {
                 continue;
             }
+            let mut headers = TOTALS_HEADERS.to_vec();
+            if scenario.incoming().is_some() {
+                headers.push(PAYMENT_HEADER);
+            }
+            headers.push(NOTE_HEADER);
             out.push_str(&format!("### {} {scenario}, {profile}\n\n", track.track));
-            table(out, &TOTALS_HEADERS, &rows);
+            table(out, &headers, &rows);
         }
     }
 }

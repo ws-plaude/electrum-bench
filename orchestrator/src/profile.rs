@@ -26,8 +26,11 @@ use crate::{
 };
 
 pub const GAP_LIMIT: u32 = 20;
-/// Sent to the fixture by the `restart-newtx` and `live-incoming` scenarios.
+/// Sent to the fixture by the scenarios with an incoming payment.
 pub const INCOMING_SAT: u64 = 100_000;
+/// How far past the first unused receive address an [`Incoming::InGap`]
+/// payment goes, well inside a gap limit of [`GAP_LIMIT`].
+pub const GAP_OFFSET: u32 = 5;
 
 const SEED: u64 = 0x656c_6563_7472_756d;
 const MATURITY_BLOCKS: u32 = 101;
@@ -133,6 +136,15 @@ pub struct Expected {
     pub first_unused_receive: u32,
 }
 
+/// Where an incoming payment goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Incoming {
+    /// The fixture's first unused receive address.
+    NextUnused,
+    /// [`GAP_OFFSET`] receive addresses past it.
+    InGap,
+}
+
 /// A funded chain, stopped, ready to be copied for each cell.
 pub struct Chain {
     template: PathBuf,
@@ -140,6 +152,7 @@ pub struct Chain {
     mining_address: String,
     funder_change: String,
     incoming_address: String,
+    gap_address: String,
 }
 
 impl Chain {
@@ -153,8 +166,8 @@ impl Chain {
         bitcoind.mine(blocks, &self.mining_address)
     }
 
-    /// Pays [`INCOMING_SAT`] to the fixture's first unused receive address.
-    pub fn send_incoming(&self, bitcoind: &Bitcoind) -> Result<(), Error> {
+    /// Pays [`INCOMING_SAT`] to the fixture at `to`.
+    pub fn send_incoming(&self, bitcoind: &Bitcoind, to: Incoming) -> Result<(), Error> {
         let funder = bitcoind.rpc.wallet(FUNDER);
         let input = largest_utxo(&funder, 0)?.ok_or_else(|| Error::RpcAnswer {
             method: "listunspent".to_string(),
@@ -163,7 +176,10 @@ impl Chain {
         send(
             &funder,
             &input,
-            &self.incoming_address,
+            match to {
+                Incoming::NextUnused => &self.incoming_address,
+                Incoming::InGap => &self.gap_address,
+            },
             INCOMING_SAT,
             &self.funder_change,
         )
@@ -181,17 +197,18 @@ pub fn build(profile: Profile, keys: &Keys, dir: &Path) -> Result<Chain, Error> 
         tx_count: funding.shape.txs,
         first_unused_receive: funding.first_unused_receive(),
     };
-    let incoming_address = address_at(
-        &bitcoind.rpc,
-        &keys.private_descriptor(FIXTURE_ACCOUNT, RECEIVE),
-        expected.first_unused_receive,
-    )?;
+    let receive = keys.private_descriptor(FIXTURE_ACCOUNT, RECEIVE);
     let chain = Chain {
         template: dir.to_path_buf(),
         expected,
         mining_address: funding.mining_address,
         funder_change: funding.funder_change,
-        incoming_address,
+        incoming_address: address_at(&bitcoind.rpc, &receive, expected.first_unused_receive)?,
+        gap_address: address_at(
+            &bitcoind.rpc,
+            &receive,
+            expected.first_unused_receive + GAP_OFFSET,
+        )?,
     };
     bitcoind.stop()?;
     Ok(chain)

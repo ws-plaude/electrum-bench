@@ -43,9 +43,10 @@ pub fn run_file(n: usize) -> String {
 #[derive(Debug, Clone, Copy)]
 pub struct Measure {
     pub wire: Wire,
-    pub sync_ms: u64,
+    pub sync_ms: Option<u64>,
     /// What the runner itself reports, see `runner.rs` for what each counts.
-    pub elapsed_ms: u64,
+    /// `None` when it printed no state.
+    pub elapsed_ms: Option<u64>,
 }
 
 pub enum Outcome {
@@ -80,7 +81,7 @@ impl Run {
         Measure {
             wire: self.report.wire(),
             sync_ms: self.sync_ms,
-            elapsed_ms: self.states[0].elapsed_ms,
+            elapsed_ms: self.states.first().map(|s| s.elapsed_ms),
         }
     }
 }
@@ -122,11 +123,7 @@ fn read_runs(dir: &Path) -> Result<Vec<Run>, Error> {
         if !path.exists() {
             break;
         }
-        let run: Run = read_json(&path)?;
-        if run.states.is_empty() {
-            return Err(Error::Results(format!("{} holds no state", path.display())));
-        }
-        runs.push(run);
+        runs.push(read_json(&path)?);
     }
     if runs.is_empty() {
         return Err(Error::Results(format!(

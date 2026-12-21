@@ -276,6 +276,29 @@ impl Runner {
 }
 
 impl Client {
+    /// Waits up to `timeout` for the next state line on the way to `what`,
+    /// `None` when none came.
+    pub fn next_state(&mut self, what: &str, timeout: Duration) -> Result<Option<Reached>, Error> {
+        let (at, line) = match self.lines.recv_timeout(timeout) {
+            Ok(received) => received,
+            Err(RecvTimeoutError::Timeout) => return Ok(None),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Error::RunnerGone {
+                    runner: self.name.to_string(),
+                    what: what.to_string(),
+                    log: self.log.clone(),
+                });
+            }
+        };
+        let state: State = serde_json::from_str(&line).map_err(|source| Error::RunnerLine {
+            runner: self.name.to_string(),
+            line: line.clone(),
+            source,
+        })?;
+        self.states.push(state);
+        Ok(Some(Reached { state, at }))
+    }
+
     /// Waits for a state line matching `reached`, described by `what`.
     pub fn wait_state(
         &mut self,
@@ -285,30 +308,15 @@ impl Client {
         let start = Instant::now();
         loop {
             let left = STATE_TIMEOUT.saturating_sub(start.elapsed());
-            let (at, line) = match self.lines.recv_timeout(left) {
-                Ok(received) => received,
-                Err(RecvTimeoutError::Timeout) => {
+            match self.next_state(what, left)? {
+                Some(line) if reached(&line.state) => return Ok(line),
+                Some(_) => {}
+                None => {
                     return Err(Error::Timeout {
                         what: format!("{} to reach {what}", self.name),
                         secs: STATE_TIMEOUT.as_secs(),
                     });
                 }
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(Error::RunnerGone {
-                        runner: self.name.to_string(),
-                        what: what.to_string(),
-                        log: self.log.clone(),
-                    });
-                }
-            };
-            let state: State = serde_json::from_str(&line).map_err(|source| Error::RunnerLine {
-                runner: self.name.to_string(),
-                line: line.clone(),
-                source,
-            })?;
-            self.states.push(state);
-            if reached(&state) {
-                return Ok(Reached { state, at });
             }
         }
     }

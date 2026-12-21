@@ -1,10 +1,13 @@
 //! Renders the results of a flake revision as `summary.csv`: one row per run,
 //! and one per N/A cell.
 
-use crate::results::{Outcome, Results};
+use crate::{
+    results::{Outcome, Results},
+    scenario::Payment,
+};
 
 const HEADER: &str = "track,server,client,scenario,profile,repeat,bytes_up,bytes_down,calls,\
-                      round_trips,connections,sync_ms,runner_elapsed_ms,na_reason\n";
+                      round_trips,connections,sync_ms,runner_elapsed_ms,payment,na_reason\n";
 
 /// `field` as a CSV field, quoted when it holds a comma or a quote.
 fn field(field: &str) -> String {
@@ -13,6 +16,10 @@ fn field(field: &str) -> String {
     } else {
         field.to_string()
     }
+}
+
+fn optional(value: Option<u64>) -> String {
+    value.map_or(String::new(), |v| v.to_string())
 }
 
 pub fn render(results: &Results) -> String {
@@ -25,21 +32,22 @@ pub fn render(results: &Results) -> String {
             );
             match &cell.outcome {
                 Outcome::NotApplicable(reason) => {
-                    out.push_str(&format!("{key},,,,,,,,,{}\n", field(reason)));
+                    out.push_str(&format!("{key},,,,,,,,,,{}\n", field(reason)));
                 }
                 Outcome::Runs(runs) => {
                     for (n, run) in runs.iter().enumerate() {
                         let m = run.measure();
                         out.push_str(&format!(
-                            "{key},{},{},{},{},{},{},{},{},\n",
+                            "{key},{},{},{},{},{},{},{},{},{},\n",
                             n + 1,
                             m.wire.bytes_up,
                             m.wire.bytes_down,
                             m.wire.calls,
                             m.wire.round_trips,
                             m.wire.connections,
-                            m.sync_ms,
-                            m.elapsed_ms,
+                            optional(m.sync_ms),
+                            optional(m.elapsed_ms),
+                            run.payment.map_or("", Payment::name),
                         ));
                     }
                 }

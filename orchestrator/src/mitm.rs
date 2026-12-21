@@ -69,20 +69,22 @@ impl Mitm {
         at.duration_since(self.started).as_secs_f64()
     }
 
-    /// Waits until the proxy has moved no byte for [`QUIET`]. Read from the
-    /// process I/O counters: the trace file is buffered until shutdown, so
-    /// its size says nothing while the proxy runs.
+    /// Waits until the proxy has moved no byte for [`QUIET`].
     pub fn wait_quiet(&self) -> Result<(), Error> {
-        let io_path = PathBuf::from(format!("/proc/{}/io", self.child.id()));
-        let mut last = io_counters(&io_path)?;
-        let mut last_change = Instant::now();
+        let mut activity = self.activity()?;
         wait::until("bwk-mitm to go quiet", QUIET_TIMEOUT, || {
-            let now = io_counters(&io_path)?;
-            if now != last {
-                last = now;
-                last_change = Instant::now();
-            }
-            Ok((last_change.elapsed() >= QUIET).then_some(()))
+            Ok((activity.idle()? >= QUIET).then_some(()))
+        })
+    }
+
+    /// Starts tracking when the proxy last moved a byte, from now.
+    pub fn activity(&self) -> Result<Activity, Error> {
+        let io_path = PathBuf::from(format!("/proc/{}/io", self.child.id()));
+        let last = io_counters(&io_path)?;
+        Ok(Activity {
+            io_path,
+            last,
+            changed: Instant::now(),
         })
     }
 
@@ -109,6 +111,31 @@ impl Mitm {
             what: report.display().to_string(),
             source,
         })
+    }
+}
+
+/// When the proxy last moved a byte. Read from the process I/O counters: the
+/// trace file is buffered until shutdown, so its size says nothing while the
+/// proxy runs.
+pub struct Activity {
+    io_path: PathBuf,
+    last: (u64, u64),
+    changed: Instant,
+}
+
+impl Activity {
+    /// How long the proxy has moved no byte, or since the last [`Activity::reset`].
+    pub fn idle(&mut self) -> Result<Duration, Error> {
+        let now = io_counters(&self.io_path)?;
+        if now != self.last {
+            self.last = now;
+            self.changed = Instant::now();
+        }
+        Ok(self.changed.elapsed())
+    }
+
+    pub fn reset(&mut self) {
+        self.changed = Instant::now();
     }
 }
 
