@@ -147,7 +147,8 @@ except nunchuk on `large`: 1 run, since its first sync alone takes close to a
 minute under load. The `runs` column of each table gives the count. bwk and
 bwk-headers were then rerun at their new pin, 12 processes at a time (one per
 track and profile, and one per track and `live-idle` profile); the other
-clients' results are kept from that run.
+clients' results are kept from that run. bwk-headers was then run on the main
+track, and bdk's `live-idle` cells again with its timer poll.
 
 ### Missed payments
 
@@ -174,11 +175,13 @@ the balance they were told to expect.
 
 The main track compares clients as they sync by default, trusting the
 confirmations the server reports. Header and proof validation is turned off
-wherever a client can turn it off:
+wherever a client can turn it off, and bwk runs a second time with it on,
+`bwk-headers`, next to the clients that cannot turn it off:
 
 | client | header and proof validation |
 | --- | --- |
 | bwk | off: `header_scanner = false` |
+| bwk-headers | on: `header_scanner = true`, header chain and a merkle proof per confirmed tx |
 | gdk | off: `spv_enabled: false` |
 | sparrow | off: `verifyTransactions: false` |
 | bluewallet | none |
@@ -187,8 +190,8 @@ wherever a client can turn it off:
 | bdk | on, cannot be turned off: merkle proofs of its confirmed txs and the headers of their blocks |
 
 The headers track compares the two clients that sync the header chain:
-`bwk-headers` (bwk with `header_scanner = true`) and Electrum. Its results are
-kept apart, under `results/<rev>/headers/`.
+`bwk-headers` and Electrum. Its results are kept apart, under
+`results/<rev>/headers/`.
 
 Clients that read the block time of a confirmed tx fetch a header for it even
 with validation off: bwk, gdk, sparrow and nunchuk count `blockchain.block.header`
@@ -378,11 +381,10 @@ response, with the expected confirmed balance.
 
 ### bwk-headers
 
-The same runner with `--header-scanner`, in the headers track only. The
-account then runs bwk's `HeaderFollower` and `Reconciler`: a header chain
-synced and validated over two more connections, and a merkle proof per
-confirmed tx. Done waits until no confirmed tx is left unverified. 3
-connections per run.
+The same runner with `--header-scanner`, in both tracks. The account then
+runs bwk's `HeaderFollower` and `Reconciler`: a header chain synced and
+validated over two more connections, and a merkle proof per confirmed tx.
+Done waits until no confirmed tx is left unverified. 3 connections per run.
 
 ### electrum
 
