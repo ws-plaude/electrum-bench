@@ -22,19 +22,29 @@ extends its gap only past txs with 3 confirmations), nunchuk in `restart-gap`
 [REPORT.md](REPORT.md) are generated from the results.
 
 On the main track (no header or proof validation where a client can turn it
-off, `bwk-headers` aside), bwk has the lowest bytes up, bytes down, calls and
-round-trips in all 26 cells it is compared in (8 scenarios over 1 to 4 wallet
-sizes), and the lowest sync time in 13. In the other 13 it is behind by 1 to
-56 ms, against nunchuk or `bwk-headers`: its syncs there take 11 to 179 ms,
-and most of the gap is the reply to its `server.version`, which takes 17 to
-82 ms in those runs (1 ms median over all of bwk's runs) while nunchuk's
-takes under 1 ms on the same load. The cause is not isolated yet. Fee, server and
-ping calls are left out of the counts, see
-[METHODOLOGY.md](METHODOLOGY.md#calls-left-out).
+off, `bwk-headers` aside), bwk has the lowest bytes up, bytes down and calls
+in all 26 cells it is compared in (8 scenarios over 1 to 4 wallet sizes), the
+lowest round-trips in 25 and the lowest sync time in 22. Its round-trips in
+`live-idle` small count the 10 minutes it is kept open: 11, its subscribe
+array and a ping a minute, against BlueWallet's 9, whose pings stop after
+about 3 minutes. Its sync time is behind `bwk-headers` in 4 cells, by 1 to
+18 ms (`restart-blocks` large 36 ms against 18, `restart-idle` large 31
+against 23, `restart-idle` small 4 against 3, `live-incoming` empty 5
+against 2), on the same requests: in `restart-blocks` large electrs answers
+the same array of 456 subscribes in 34 ms for one and 16 ms for the other.
+electrs computes such an array on a thread pool, so its time follows the CPU
+the 10 runs going at once leave it. The bench now waits for electrs to finish
+its startup work before a run starts, which held back bwk's `server.version`
+by up to 80 ms before: its reply takes 1.1 ms at p90 over all of bwk's runs,
+against 21 ms before. Fee, server and ping calls are left out of the counts,
+see [METHODOLOGY.md](METHODOLOGY.md#calls-left-out).
 
 `bwk-headers`, the same bwk with its header scanner on, does against every
 client but bwk: the lowest bytes up in 16 of 26 cells, bytes down in 13, calls
-in 12, round-trips in 3, sync time in 19. It pays for its validation: the
+in 12, round-trips in 3, sync time in 24. It is behind nunchuk in
+`live-idle` large (184 ms against 86: electrs took 179 ms on its subscribe
+array, the `live-idle` runs all start at once next to the pool) and in
+`live-incoming` large (26 ms against 21). It pays for its validation: the
 header chain (16 kB down on an empty wallet), a merkle proof per confirmed tx
 (on `large`, `initial-funded`, 425 kB up and 1.03 MB down against Sparrow's
 282 kB and 690 kB, the lowest there), and 3 connections, each opened with
@@ -43,17 +53,18 @@ header chain (16 kB down on an empty wallet), a merkle proof per confirmed tx
 Kept open, bwk moves the least over the 10 minutes of `live-idle` (about 1 kB,
 one ping a minute), but it does not follow the tip. BlueWallet has the lowest
 extrapolated cost: its keepalive pings stop for good after about 3 minutes and
-it never reads the header notifications the server keeps pushing, 0.6 to 3 kB
-an hour against bwk's 5 to 6 kB. `bwk-headers`, which follows the tip, costs
-about 17 kB an hour: a ping a minute on each of its 3 connections and a 252
-byte header notification per block, more than Sparrow (6 kB an hour once its
-fee polls are left out) and less than nunchuk, Electrum and GDK.
+it never reads the header notifications the server keeps pushing, 2.1 to 3.3
+kB an hour against bwk's 5 to 6 kB. `bwk-headers`, which follows the tip,
+costs 17 to 19 kB an hour: a ping a minute on each of its 3 connections and a
+252 byte header notification per block, more than Sparrow (7.5 kB an hour
+once its fee polls are left out) and less than Electrum (28 to 31 kB), nunchuk
+(65 kB) and GDK (532 kB).
 
 On the headers track (bwk with its header scanner against Electrum), the
 Electrum shortcut leaves 5 cells to compare, `initial-empty` and
 `restart-blocks`: `bwk-headers` has the lowest bytes, round-trips and sync
 time in all 5, and one call more than Electrum in each, the `server.version`
-of its extra connections. Kept open, it costs about a third of what Electrum
+of its extra connections. Kept open, it costs about 60% of what Electrum
 does.
 
 Everything is pinned by the flake, so the same revision gives the same bytes
@@ -170,7 +181,7 @@ Every profile's chain and electrs index are built once per run, every client
 syncs a wallet once per profile for the scenarios that reopen it, and runs
 then go 10 at a time with their own copies (`--jobs`, half the CPUs by
 default). On one desktop machine (20 threads), the whole matrix of both
-tracks, `live-idle` included, took 12 minutes 18 s: 2 minutes for the chains
+tracks, `live-idle` included, took 11 minutes 53 s: 2 minutes for the chains
 and the 32 synced wallets, the rest for 204 cells, `live-idle`'s 10 minutes
 running next to them. The run before this pipeline took about 29 minutes in
 two passes (17 minutes for the rest at 12 processes, 12 for `live-idle`), and

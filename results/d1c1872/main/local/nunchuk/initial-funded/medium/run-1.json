@@ -1,0 +1,877 @@
+{
+  "expected": {
+    "balance": 315991695,
+    "tx_count": 200,
+    "first_unused_receive": 60
+  },
+  "sync_ms": 4943,
+  "payment": null,
+  "states": [
+    {
+      "balance": 111710045,
+      "tx_count": 48,
+      "elapsed_ms": 915
+    },
+    {
+      "balance": 111710045,
+      "tx_count": 52,
+      "elapsed_ms": 1299
+    },
+    {
+      "balance": 118058812,
+      "tx_count": 53,
+      "elapsed_ms": 1317
+    },
+    {
+      "balance": 118058812,
+      "tx_count": 54,
+      "elapsed_ms": 1340
+    },
+    {
+      "balance": 122139436,
+      "tx_count": 56,
+      "elapsed_ms": 1360
+    },
+    {
+      "balance": 123587895,
+      "tx_count": 58,
+      "elapsed_ms": 1385
+    },
+    {
+      "balance": 125276549,
+      "tx_count": 60,
+      "elapsed_ms": 1416
+    },
+    {
+      "balance": 128938076,
+      "tx_count": 60,
+      "elapsed_ms": 1430
+    },
+    {
+      "balance": 128938076,
+      "tx_count": 61,
+      "elapsed_ms": 1451
+    },
+    {
+      "balance": 128938076,
+      "tx_count": 63,
+      "elapsed_ms": 1484
+    },
+    {
+      "balance": 132143400,
+      "tx_count": 63,
+      "elapsed_ms": 1503
+    },
+    {
+      "balance": 134628305,
+      "tx_count": 65,
+      "elapsed_ms": 1523
+    },
+    {
+      "balance": 137421797,
+      "tx_count": 65,
+      "elapsed_ms": 1539
+    },
+    {
+      "balance": 137421797,
+      "tx_count": 66,
+      "elapsed_ms": 1580
+    },
+    {
+      "balance": 137421797,
+      "tx_count": 67,
+      "elapsed_ms": 1596
+    },
+    {
+      "balance": 140277686,
+      "tx_count": 68,
+      "elapsed_ms": 1611
+    },
+    {
+      "balance": 140277686,
+      "tx_count": 69,
+      "elapsed_ms": 1638
+    },
+    {
+      "balance": 144479542,
+      "tx_count": 71,
+      "elapsed_ms": 1659
+    },
+    {
+      "balance": 145542074,
+      "tx_count": 72,
+      "elapsed_ms": 1680
+    },
+    {
+      "balance": 148053055,
+      "tx_count": 72,
+      "elapsed_ms": 1701
+    },
+    {
+      "balance": 148053055,
+      "tx_count": 74,
+      "elapsed_ms": 1731
+    },
+    {
+      "balance": 151555950,
+      "tx_count": 74,
+      "elapsed_ms": 1744
+    },
+    {
+      "balance": 151555950,
+      "tx_count": 76,
+      "elapsed_ms": 1768
+    },
+    {
+      "balance": 152036512,
+      "tx_count": 76,
+      "elapsed_ms": 1780
+    },
+    {
+      "balance": 152036512,
+      "tx_count": 77,
+      "elapsed_ms": 1807
+    },
+    {
+      "balance": 154248939,
+      "tx_count": 80,
+      "elapsed_ms": 1825
+    },
+    {
+      "balance": 159391921,
+      "tx_count": 81,
+      "elapsed_ms": 1839
+    },
+    {
+      "balance": 159391921,
+      "tx_count": 82,
+      "elapsed_ms": 1853
+    },
+    {
+      "balance": 161316348,
+      "tx_count": 83,
+      "elapsed_ms": 1881
+    },
+    {
+      "balance": 161316348,
+      "tx_count": 84,
+      "elapsed_ms": 1901
+    },
+    {
+      "balance": 161780911,
+      "tx_count": 86,
+      "elapsed_ms": 1927
+    },
+    {
+      "balance": 164908565,
+      "tx_count": 87,
+      "elapsed_ms": 1944
+    },
+    {
+      "balance": 166421893,
+      "tx_count": 88,
+      "elapsed_ms": 1957
+    },
+    {
+      "balance": 169729945,
+      "tx_count": 88,
+      "elapsed_ms": 1969
+    },
+    {
+      "balance": 169729945,
+      "tx_count": 89,
+      "elapsed_ms": 1987
+    },
+    {
+      "balance": 172372822,
+      "tx_count": 91,
+      "elapsed_ms": 2006
+    },
+    {
+      "balance": 173631471,
+      "tx_count": 92,
+      "elapsed_ms": 2028
+    },
+    {
+      "balance": 176357674,
+      "tx_count": 94,
+      "elapsed_ms": 2044
+    },
+    {
+      "balance": 178111697,
+      "tx_count": 94,
+      "elapsed_ms": 2058
+    },
+    {
+      "balance": 178111697,
+      "tx_count": 95,
+      "elapsed_ms": 2087
+    },
+    {
+      "balance": 181495615,
+      "tx_count": 98,
+      "elapsed_ms": 2111
+    },
+    {
+      "balance": 187154613,
+      "tx_count": 99,
+      "elapsed_ms": 2129
+    },
+    {
+      "balance": 187154613,
+      "tx_count": 100,
+      "elapsed_ms": 2147
+    },
+    {
+      "balance": 189142947,
+      "tx_count": 100,
+      "elapsed_ms": 2163
+    },
+    {
+      "balance": 189142947,
+      "tx_count": 102,
+      "elapsed_ms": 2187
+    },
+    {
+      "balance": 192974881,
+      "tx_count": 102,
+      "elapsed_ms": 2210
+    },
+    {
+      "balance": 195971281,
+      "tx_count": 104,
+      "elapsed_ms": 2737
+    },
+    {
+      "balance": 196873546,
+      "tx_count": 105,
+      "elapsed_ms": 2760
+    },
+    {
+      "balance": 196873546,
+      "tx_count": 106,
+      "elapsed_ms": 2806
+    },
+    {
+      "balance": 196873546,
+      "tx_count": 107,
+      "elapsed_ms": 2834
+    },
+    {
+      "balance": 199311033,
+      "tx_count": 109,
+      "elapsed_ms": 2857
+    },
+    {
+      "balance": 203845177,
+      "tx_count": 111,
+      "elapsed_ms": 2886
+    },
+    {
+      "balance": 207123647,
+      "tx_count": 111,
+      "elapsed_ms": 2907
+    },
+    {
+      "balance": 208884257,
+      "tx_count": 113,
+      "elapsed_ms": 2940
+    },
+    {
+      "balance": 216881249,
+      "tx_count": 114,
+      "elapsed_ms": 2963
+    },
+    {
+      "balance": 216881249,
+      "tx_count": 116,
+      "elapsed_ms": 3007
+    },
+    {
+      "balance": 216881249,
+      "tx_count": 117,
+      "elapsed_ms": 3041
+    },
+    {
+      "balance": 218818157,
+      "tx_count": 117,
+      "elapsed_ms": 3057
+    },
+    {
+      "balance": 221993351,
+      "tx_count": 119,
+      "elapsed_ms": 3081
+    },
+    {
+      "balance": 221993351,
+      "tx_count": 120,
+      "elapsed_ms": 3123
+    },
+    {
+      "balance": 223069220,
+      "tx_count": 122,
+      "elapsed_ms": 3139
+    },
+    {
+      "balance": 223815150,
+      "tx_count": 124,
+      "elapsed_ms": 3162
+    },
+    {
+      "balance": 226214280,
+      "tx_count": 124,
+      "elapsed_ms": 3184
+    },
+    {
+      "balance": 226214280,
+      "tx_count": 125,
+      "elapsed_ms": 3212
+    },
+    {
+      "balance": 228707185,
+      "tx_count": 127,
+      "elapsed_ms": 3238
+    },
+    {
+      "balance": 230644912,
+      "tx_count": 131,
+      "elapsed_ms": 3307
+    },
+    {
+      "balance": 235541556,
+      "tx_count": 131,
+      "elapsed_ms": 3335
+    },
+    {
+      "balance": 236281287,
+      "tx_count": 133,
+      "elapsed_ms": 3354
+    },
+    {
+      "balance": 236332949,
+      "tx_count": 133,
+      "elapsed_ms": 3377
+    },
+    {
+      "balance": 236332949,
+      "tx_count": 134,
+      "elapsed_ms": 3401
+    },
+    {
+      "balance": 236445655,
+      "tx_count": 136,
+      "elapsed_ms": 3429
+    },
+    {
+      "balance": 239083939,
+      "tx_count": 136,
+      "elapsed_ms": 3442
+    },
+    {
+      "balance": 239083939,
+      "tx_count": 139,
+      "elapsed_ms": 3494
+    },
+    {
+      "balance": 245639002,
+      "tx_count": 140,
+      "elapsed_ms": 3512
+    },
+    {
+      "balance": 245639002,
+      "tx_count": 141,
+      "elapsed_ms": 3537
+    },
+    {
+      "balance": 245639002,
+      "tx_count": 142,
+      "elapsed_ms": 3564
+    },
+    {
+      "balance": 245794911,
+      "tx_count": 142,
+      "elapsed_ms": 3584
+    },
+    {
+      "balance": 246179281,
+      "tx_count": 145,
+      "elapsed_ms": 3635
+    },
+    {
+      "balance": 248356877,
+      "tx_count": 145,
+      "elapsed_ms": 3652
+    },
+    {
+      "balance": 248356877,
+      "tx_count": 147,
+      "elapsed_ms": 3952
+    },
+    {
+      "balance": 253318239,
+      "tx_count": 151,
+      "elapsed_ms": 4000
+    },
+    {
+      "balance": 254094733,
+      "tx_count": 151,
+      "elapsed_ms": 4016
+    },
+    {
+      "balance": 254094733,
+      "tx_count": 152,
+      "elapsed_ms": 4040
+    },
+    {
+      "balance": 257894604,
+      "tx_count": 154,
+      "elapsed_ms": 4067
+    },
+    {
+      "balance": 261084921,
+      "tx_count": 158,
+      "elapsed_ms": 4144
+    },
+    {
+      "balance": 264053160,
+      "tx_count": 158,
+      "elapsed_ms": 4170
+    },
+    {
+      "balance": 264053160,
+      "tx_count": 162,
+      "elapsed_ms": 4199
+    },
+    {
+      "balance": 269330615,
+      "tx_count": 162,
+      "elapsed_ms": 4221
+    },
+    {
+      "balance": 269330615,
+      "tx_count": 163,
+      "elapsed_ms": 4239
+    },
+    {
+      "balance": 271380643,
+      "tx_count": 164,
+      "elapsed_ms": 4259
+    },
+    {
+      "balance": 271380643,
+      "tx_count": 166,
+      "elapsed_ms": 4286
+    },
+    {
+      "balance": 277214889,
+      "tx_count": 167,
+      "elapsed_ms": 4317
+    },
+    {
+      "balance": 279699195,
+      "tx_count": 168,
+      "elapsed_ms": 4342
+    },
+    {
+      "balance": 279699195,
+      "tx_count": 170,
+      "elapsed_ms": 4372
+    },
+    {
+      "balance": 282989704,
+      "tx_count": 170,
+      "elapsed_ms": 4393
+    },
+    {
+      "balance": 286238728,
+      "tx_count": 172,
+      "elapsed_ms": 4439
+    },
+    {
+      "balance": 288938283,
+      "tx_count": 174,
+      "elapsed_ms": 4472
+    },
+    {
+      "balance": 288938283,
+      "tx_count": 175,
+      "elapsed_ms": 4496
+    },
+    {
+      "balance": 288938283,
+      "tx_count": 176,
+      "elapsed_ms": 4519
+    },
+    {
+      "balance": 288938283,
+      "tx_count": 177,
+      "elapsed_ms": 4542
+    },
+    {
+      "balance": 289874251,
+      "tx_count": 179,
+      "elapsed_ms": 4576
+    },
+    {
+      "balance": 291831979,
+      "tx_count": 181,
+      "elapsed_ms": 4606
+    },
+    {
+      "balance": 293232603,
+      "tx_count": 184,
+      "elapsed_ms": 4661
+    },
+    {
+      "balance": 299386578,
+      "tx_count": 185,
+      "elapsed_ms": 4688
+    },
+    {
+      "balance": 300752122,
+      "tx_count": 187,
+      "elapsed_ms": 4756
+    },
+    {
+      "balance": 301265242,
+      "tx_count": 189,
+      "elapsed_ms": 4797
+    },
+    {
+      "balance": 303637259,
+      "tx_count": 191,
+      "elapsed_ms": 4831
+    },
+    {
+      "balance": 305702614,
+      "tx_count": 191,
+      "elapsed_ms": 4850
+    },
+    {
+      "balance": 305702614,
+      "tx_count": 192,
+      "elapsed_ms": 4876
+    },
+    {
+      "balance": 305702614,
+      "tx_count": 193,
+      "elapsed_ms": 4909
+    },
+    {
+      "balance": 306147672,
+      "tx_count": 194,
+      "elapsed_ms": 4934
+    },
+    {
+      "balance": 306147672,
+      "tx_count": 195,
+      "elapsed_ms": 4969
+    },
+    {
+      "balance": 306849261,
+      "tx_count": 197,
+      "elapsed_ms": 5003
+    },
+    {
+      "balance": 311343823,
+      "tx_count": 197,
+      "elapsed_ms": 5024
+    },
+    {
+      "balance": 311343823,
+      "tx_count": 198,
+      "elapsed_ms": 5048
+    },
+    {
+      "balance": 314250287,
+      "tx_count": 200,
+      "elapsed_ms": 5070
+    },
+    {
+      "balance": 315991695,
+      "tx_count": 200,
+      "elapsed_ms": 5101
+    }
+  ],
+  "marks": [],
+  "wire": {
+    "bytes_up": 83979,
+    "bytes_down": 176795,
+    "calls": 670,
+    "round_trips": 28,
+    "connections": 1,
+    "unattributed": 0,
+    "framing_up": 722,
+    "framing_down": 722
+  },
+  "report": {
+    "wall_secs": 8.20974328,
+    "connections": [
+      {
+        "id": 0,
+        "opened_at": 0.149722751,
+        "closed_at": null,
+        "close": null,
+        "round_trips": 29,
+        "methods": {
+          "blockchain.block.header": {
+            "calls": 200,
+            "responses": 200,
+            "bytes_up": 15178,
+            "bytes_down": 39578,
+            "ttfb": {
+              "count": 200,
+              "min_secs": 0.000383369,
+              "max_secs": 0.001776552,
+              "sum_secs": 0.11394932099999996
+            }
+          },
+          "blockchain.headers.subscribe": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 64,
+            "bytes_down": 217,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000495978,
+              "max_secs": 0.000495978,
+              "sum_secs": 0.000495978
+            }
+          },
+          "blockchain.scripthash.get_history": {
+            "calls": 108,
+            "responses": 108,
+            "bytes_up": 16072,
+            "bytes_down": 26792,
+            "ttfb": {
+              "count": 108,
+              "min_secs": 0.000352969,
+              "max_secs": 0.000482066,
+              "sum_secs": 0.045910755
+            }
+          },
+          "blockchain.scripthash.subscribe": {
+            "calls": 160,
+            "responses": 160,
+            "bytes_up": 23478,
+            "bytes_down": 13054,
+            "ttfb": {
+              "count": 160,
+              "min_secs": 0.000426188,
+              "max_secs": 0.008663821,
+              "sum_secs": 0.3701951879999999
+            }
+          },
+          "blockchain.transaction.get": {
+            "calls": 200,
+            "responses": 200,
+            "bytes_up": 28378,
+            "bytes_down": 96374,
+            "ttfb": {
+              "count": 200,
+              "min_secs": 0.001395964,
+              "max_secs": 0.011184831,
+              "sum_secs": 1.6749784680000008
+            }
+          },
+          "server.ping": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 49,
+            "bytes_down": 40,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000258607,
+              "max_secs": 0.000258607,
+              "sum_secs": 0.000258607
+            }
+          },
+          "server.version": {
+            "calls": 1,
+            "responses": 1,
+            "bytes_up": 87,
+            "bytes_down": 58,
+            "ttfb": {
+              "count": 1,
+              "min_secs": 0.000836561,
+              "max_secs": 0.000836561,
+              "sum_secs": 0.000836561
+            }
+          }
+        },
+        "unattributed": {
+          "calls": 0,
+          "responses": 0,
+          "bytes_up": 0,
+          "bytes_down": 0,
+          "ttfb": {
+            "count": 0,
+            "min_secs": 0.0,
+            "max_secs": 0.0,
+            "sum_secs": 0.0
+          }
+        },
+        "framing_bytes_up": 723,
+        "framing_bytes_down": 723,
+        "max_idle_gap_secs": 1.223926065,
+        "largest_request_line": 7866,
+        "largest_response_line": 26566,
+        "errors": {},
+        "order": {
+          "out_of_order": 0,
+          "max_displacement": 0
+        }
+      }
+    ],
+    "totals": {
+      "methods": {
+        "blockchain.block.header": {
+          "calls": 200,
+          "responses": 200,
+          "bytes_up": 15178,
+          "bytes_down": 39578,
+          "ttfb": {
+            "count": 200,
+            "min_secs": 0.000383369,
+            "max_secs": 0.001776552,
+            "sum_secs": 0.11394932099999996
+          }
+        },
+        "blockchain.headers.subscribe": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 64,
+          "bytes_down": 217,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000495978,
+            "max_secs": 0.000495978,
+            "sum_secs": 0.000495978
+          }
+        },
+        "blockchain.scripthash.get_history": {
+          "calls": 108,
+          "responses": 108,
+          "bytes_up": 16072,
+          "bytes_down": 26792,
+          "ttfb": {
+            "count": 108,
+            "min_secs": 0.000352969,
+            "max_secs": 0.000482066,
+            "sum_secs": 0.045910755
+          }
+        },
+        "blockchain.scripthash.subscribe": {
+          "calls": 160,
+          "responses": 160,
+          "bytes_up": 23478,
+          "bytes_down": 13054,
+          "ttfb": {
+            "count": 160,
+            "min_secs": 0.000426188,
+            "max_secs": 0.008663821,
+            "sum_secs": 0.3701951879999999
+          }
+        },
+        "blockchain.transaction.get": {
+          "calls": 200,
+          "responses": 200,
+          "bytes_up": 28378,
+          "bytes_down": 96374,
+          "ttfb": {
+            "count": 200,
+            "min_secs": 0.001395964,
+            "max_secs": 0.011184831,
+            "sum_secs": 1.6749784680000008
+          }
+        },
+        "server.ping": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 49,
+          "bytes_down": 40,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000258607,
+            "max_secs": 0.000258607,
+            "sum_secs": 0.000258607
+          }
+        },
+        "server.version": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 87,
+          "bytes_down": 58,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000836561,
+            "max_secs": 0.000836561,
+            "sum_secs": 0.000836561
+          }
+        }
+      },
+      "phases": {
+        "Discovery": {
+          "calls": 268,
+          "responses": 268,
+          "bytes_up": 39550,
+          "bytes_down": 39846,
+          "ttfb": {
+            "count": 268,
+            "min_secs": 0.000352969,
+            "max_secs": 0.008663821,
+            "sum_secs": 0.4161059429999999
+          }
+        },
+        "TxFetch": {
+          "calls": 200,
+          "responses": 200,
+          "bytes_up": 28378,
+          "bytes_down": 96374,
+          "ttfb": {
+            "count": 200,
+            "min_secs": 0.001395964,
+            "max_secs": 0.011184831,
+            "sum_secs": 1.6749784680000008
+          }
+        },
+        "Proofs": {
+          "calls": 200,
+          "responses": 200,
+          "bytes_up": 15178,
+          "bytes_down": 39578,
+          "ttfb": {
+            "count": 200,
+            "min_secs": 0.000383369,
+            "max_secs": 0.001776552,
+            "sum_secs": 0.11394932099999996
+          }
+        },
+        "Headers": {
+          "calls": 1,
+          "responses": 1,
+          "bytes_up": 64,
+          "bytes_down": 217,
+          "ttfb": {
+            "count": 1,
+            "min_secs": 0.000495978,
+            "max_secs": 0.000495978,
+            "sum_secs": 0.000495978
+          }
+        },
+        "Other": {
+          "calls": 2,
+          "responses": 2,
+          "bytes_up": 136,
+          "bytes_down": 98,
+          "ttfb": {
+            "count": 2,
+            "min_secs": 0.000258607,
+            "max_secs": 0.000836561,
+            "sum_secs": 0.001095168
+          }
+        }
+      }
+    }
+  }
+}
