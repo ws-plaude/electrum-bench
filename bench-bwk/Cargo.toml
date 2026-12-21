@@ -5,6 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-bwk = { git = "https://github.com/ws-plaude/bwk", rev = "a6d09a70a4981571bca5bb59c9008b9ed0b7b786", features = ["sqlite"] }
+bwk = { git = "https://github.com/ws-plaude/bwk", rev = "575938dc62d72096a8ae039b7ad3116ac11e402b", features = ["sqlite"] }
 serde.workspace = true
 serde_json.workspace = true

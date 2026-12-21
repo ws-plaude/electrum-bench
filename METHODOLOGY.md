@@ -195,7 +195,7 @@ calls in the main track.
 ### bwk
 
 bwk is measured at the head of bwk-bitcoin/bwk PR #190
-(`a6d09a70a4981571bca5bb59c9008b9ed0b7b786`), based on `bfa87e38`; bwk-mitm
+(`575938dc62d72096a8ae039b7ad3116ac11e402b`), based on `bfa87e38`; bwk-mitm
 comes from the same revision.
 
 `bench-bwk` (`bench-bwk/src/main.rs`) opens a `bwk::Account` on the multipath

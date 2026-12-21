@@ -2,7 +2,7 @@
 
 Measures how Electrum wallets sync the same wallet: every request, byte and
 round-trip they exchange with an Electrum server, counted by
-[bwk-mitm](https://github.com/ws-plaude/bwk/tree/a6d09a70a4981571bca5bb59c9008b9ed0b7b786/mitm)
+[bwk-mitm](https://github.com/ws-plaude/bwk/tree/575938dc62d72096a8ae039b7ad3116ac11e402b/mitm)
 sitting between the client and a local regtest electrs.
 
 Clients: bwk, bdk, Electrum, Sparrow, Blockstream GDK, libnunchuk and

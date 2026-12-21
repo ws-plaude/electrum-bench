@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/ddb397fda8b255035d717e1d2b9170f57a8edfc7";
     # bwk-bitcoin/bwk PR #190 head, based on bfa87e38.
     bwk = {
-      url = "github:ws-plaude/bwk/a6d09a70a4981571bca5bb59c9008b9ed0b7b786";
+      url = "github:ws-plaude/bwk/575938dc62d72096a8ae039b7ad3116ac11e402b";
       flake = false;
     };
     bluewallet = {

@@ -20,17 +20,17 @@
     "bwk": {
       "flake": false,
       "locked": {
-        "lastModified": 1797853130,
-        "narHash": "sha256-5JMAiikHvfzT88y6qi6PbFB8wQSqIWAKjrdYSWYqNvU=",
+        "lastModified": 1797865117,
+        "narHash": "sha256-8FwHk96N8Fs0of0QZwUJig+GEM1cLzrFZpEw7SKCBsk=",
         "owner": "ws-plaude",
         "repo": "bwk",
-        "rev": "a6d09a70a4981571bca5bb59c9008b9ed0b7b786",
+        "rev": "575938dc62d72096a8ae039b7ad3116ac11e402b",
         "type": "github"
       },
       "original": {
         "owner": "ws-plaude",
         "repo": "bwk",
-        "rev": "a6d09a70a4981571bca5bb59c9008b9ed0b7b786",
+        "rev": "575938dc62d72096a8ae039b7ad3116ac11e402b",
         "type": "github"
       }
     },
