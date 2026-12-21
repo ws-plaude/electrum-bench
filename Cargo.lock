@@ -156,7 +156,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 [[package]]
 name = "bwk"
 version = "0.0.8"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bip39",
  "bwk-backoff",
@@ -178,7 +178,7 @@ dependencies = [
 [[package]]
 name = "bwk-backoff"
 version = "0.0.3"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "rand 0.9.5",
 ]
@@ -186,7 +186,7 @@ dependencies = [
 [[package]]
 name = "bwk-coin"
 version = "0.0.1"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bitcoin",
  "bwk-error",
@@ -197,7 +197,7 @@ dependencies = [
 [[package]]
 name = "bwk-descriptor"
 version = "0.0.1"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bwk-error",
  "bwk-keys",
@@ -207,7 +207,7 @@ dependencies = [
 [[package]]
 name = "bwk-electrum"
 version = "0.0.4"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bitcoin_slices",
  "bwk-backoff",
@@ -227,7 +227,7 @@ dependencies = [
 [[package]]
 name = "bwk-error"
 version = "0.1.0"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -237,7 +237,7 @@ dependencies = [
 [[package]]
 name = "bwk-keys"
 version = "0.0.1"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bip39",
  "bitcoin",
@@ -248,7 +248,7 @@ dependencies = [
 [[package]]
 name = "bwk-persist"
 version = "0.0.1"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bwk-error",
  "fs2",
@@ -261,7 +261,7 @@ dependencies = [
 [[package]]
 name = "bwk-sign"
 version = "0.0.1"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bip39",
  "bwk-descriptor",
@@ -278,7 +278,7 @@ dependencies = [
 [[package]]
 name = "bwk-tx"
 version = "0.0.1"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bitcoin",
  "bwk-coin",
@@ -292,7 +292,7 @@ dependencies = [
 [[package]]
 name = "bwk-utils"
 version = "0.0.1"
-source = "git+https://github.com/ws-plaude/bwk?rev=d1bbea0baf93ace83e6614b5fd9055faf1398f0c#d1bbea0baf93ace83e6614b5fd9055faf1398f0c"
+source = "git+https://github.com/ws-plaude/bwk?rev=4b931ff52c0f9a45c71ab1581e5df305de10e9d5#4b931ff52c0f9a45c71ab1581e5df305de10e9d5"
 dependencies = [
  "bitcoin",
  "log",

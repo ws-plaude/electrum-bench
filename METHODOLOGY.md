@@ -444,7 +444,7 @@ the runner does.
 ### bwk
 
 bwk is measured at the head of bwk-bitcoin/bwk PR #190
-(`d1bbea0baf93ace83e6614b5fd9055faf1398f0c`), based on `bfa87e38`; bwk-mitm
+(`4b931ff52c0f9a45c71ab1581e5df305de10e9d5`), based on `bfa87e38`; bwk-mitm
 comes from the same revision.
 
 `bench-bwk` (`bench-bwk/src/main.rs`) opens a `bwk::Account` on the multipath
