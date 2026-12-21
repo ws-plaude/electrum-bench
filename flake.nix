@@ -33,6 +33,7 @@
           bench-electrum = benchElectrum pkgs;
           bench-bdk = benchBdk pkgs;
           bench-gdk = benchGdk pkgs;
+          sparrow-runner = sparrowRunner pkgs;
           inherit rev;
         };
     in

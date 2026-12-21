@@ -10,6 +10,7 @@
   bench-electrum,
   bench-bdk,
   bench-gdk,
+  sparrow-runner,
   rev,
 }:
 # The orchestrator with every program it drives on its PATH, and the flake
@@ -26,6 +27,7 @@ runCommand "electrum-bench" { nativeBuildInputs = [ makeWrapper ]; } ''
           workspace
           bench-electrum
           bench-bdk
+          sparrow-runner
         ]
         ++ lib.optional (lib.meta.availableOn stdenv.hostPlatform bench-gdk) bench-gdk
       )
