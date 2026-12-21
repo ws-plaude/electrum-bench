@@ -175,6 +175,13 @@ fn render_header(out: &mut String, results: &Results) {
             track.track, track.server, track.matrix.date
         ));
     }
+    out.push_str(&format!(
+        "- server batch limits: bwk sends `server.version` first and splits its batches only \
+         for the implementations that cap them (Blockstream electrs-esplora 20 per array, \
+         mempool electrs 150 per array, Fulcrum 345 in flight per IP). romanz electrs, the \
+         server here, has no cap, so bwk sends unbounded arrays in this bench, see \
+         [{METHODOLOGY}]({METHODOLOGY}#server-batch-limits).\n"
+    ));
     out.push('\n');
     let rows: Vec<Vec<String>> = results
         .versions
