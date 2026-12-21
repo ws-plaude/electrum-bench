@@ -121,6 +121,16 @@ pub const RUNNERS: &[Runner] = &[
         setup: None,
         unsupported: &[],
     },
+    Runner {
+        name: "bdk",
+        tracks: &[Track::Main],
+        program: "bench-bdk",
+        // Split by the runner into the receive and change descriptors.
+        descriptor: |keys| &keys.multipath,
+        extra_args: &[],
+        setup: None,
+        unsupported: &[],
+    },
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
