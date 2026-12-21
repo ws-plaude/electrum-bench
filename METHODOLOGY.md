@@ -363,9 +363,18 @@ backoff of 5 to 200 ms. Restart is a new daemon on the same datadir.
   `server.donation_address`, `server.peers.subscribe`, `server.features`.
 - It sends `server.ping` after a random delay (`Interface.ping` in
   `interface.py`): a ping that falls inside the run makes calls drift.
-- It adds receive addresses past the gap only when one of the last 20 has a
-  tx with at least 3 confirmations (`synchronize_sequence` in `wallet.py`,
-  `address_is_old` in `address_synchronizer.py`).
+- **Takes a shortcut right after activity.** It extends its gap only past
+  addresses whose history has at least 3 confirmations (`synchronize_sequence`
+  in `wallet.py`, `address_is_old` with `req_conf=3` in
+  `address_synchronizer.py`, its "reorg-safe(ish)" roll-forward). Until the
+  last txs reach 3 confirmations it watches fewer than 20 unused addresses: 24
+  fewer subscriptions on `large` in `initial-funded`, none past receive index
+  168 and 16 past change index 246 on a reopened `large`, 15 past change index
+  47 on a reopened `medium`. That covers `initial-funded`, `restart-idle`,
+  `restart-newtx`, `restart-gap`, `live-incoming` and `live-idle`, where it
+  catches up on the first blocks; not `restart-blocks`, whose 6 blocks bring
+  the fixture's last txs past 3 confirmations. It is flagged there and left
+  out of the standing, as bdk is.
 - Runner elapsed counts from runner start: the offline setup commands of a
   fresh wallet and the daemon start are in it.
 
@@ -505,6 +514,18 @@ Other points:
   the block time.
 - Batches requests only when the server version starts with `ElectrumX`,
   `electrs/`, `Fulcrum` or `libbitcoin`: electrs here, so batching is on.
+- **Takes a shortcut past a payment.** It subscribes its stored addresses on
+  each sync (`ElectrumSynchronizer::BlockchainSync` over
+  `NunchukWalletDb::GetAllAddressData`): the highest stored index, `MAX(IDX)`
+  in `walletdb.cpp`, plus the gap, so 20 past the first unused address. A
+  payment inside that window does not widen it: past a payment 5 addresses
+  after the first unused one it watches only 15 unused addresses until a
+  rescan. The traces show it in `restart-gap` on `small` and `medium` (no
+  subscription past the 47 and 150 of `restart-idle`); on `large` the payment
+  lands below the highest used index. A payment at the first unused address
+  leaves it 20 (`live-incoming`), or is followed by 20 more subscriptions
+  (`restart-newtx`). It is flagged in `restart-gap` and left out of the
+  standing there, as bdk is.
 - A new wallet's address scan reports no end. The runner polls the local
   database for the first unused address, with a backoff of 1 to 32 ms.
 - Runner elapsed counts from runner start, `MakeNunchuk` included.
