@@ -93,12 +93,15 @@ trap cleanup EXIT
 # proxy port changes per run. verifyTransactions off: no header sync nor
 # merkle proofs, as for every client of the main track. includeMempoolOutputs
 # on: the Balance label then holds the mempool total, so confirmed is
-# Balance minus Mempool.
+# Balance minus Mempool. The recent wallet is pointed at this datadir: Sparrow
+# keeps its absolute path, and a datadir copied from another would reopen the
+# wallet of the original.
 write_config() {
     mkdir -p "$(dirname "$config")"
-    local current="{}"
+    local current="{}" recent="[]"
     [ -f "$config" ] && current=$(cat "$config")
-    jq --arg server "tcp://$server" '. + {
+    [ "$fresh" = 0 ] && recent=$(jq -n --arg wallet "$wallet" '[$wallet]')
+    jq --arg server "tcp://$server" --argjson recent "$recent" '. + {
         mode: "ONLINE",
         bitcoinUnit: "SATOSHIS",
         serverType: "ELECTRUM_SERVER",
@@ -112,7 +115,8 @@ write_config() {
         usePayNym: false,
         loadRecentWallets: true,
         verifyTransactions: false,
-        includeMempoolOutputs: true
+        includeMempoolOutputs: true,
+        recentWalletFiles: $recent
     }' <<<"$current" >"$config.tmp"
     mv "$config.tmp" "$config"
 }
@@ -241,8 +245,9 @@ quit() {
 }
 
 mkdir -p "$datadir"
+wallet="$datadir/regtest/wallets/$WALLET.mv.db"
 fresh=1
-[ -e "$datadir/regtest/wallets/$WALLET.mv.db" ] && fresh=0
+[ -e "$wallet" ] && fresh=0
 write_config
 start_xvfb
 start_sparrow
